@@ -12,8 +12,14 @@ import 'injection.dart';
 const kChromeUserAgent =
     'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-const kHome = 'https://is.stuba.sk/?lang=sk';
 const kHost = 'is.stuba.sk';
+
+/// The app opens on the personal administration (/auth/); signed out, UIS
+/// shows its login form there. Language: the last one used in UIS (lang= in
+/// the address), kept in a cookie of our own on is.stuba.sk.
+const kLangCookie = 'betteruis-lang';
+const kLangs = {'sk', 'cz', 'en'};
+String homeUrl(String lang) => 'https://$kHost/auth/?lang=$lang';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -24,6 +30,38 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late final Future<UnmodifiableListView<UserScript>> _scripts = buildUserScripts();
+  late final Future<String> _start = _savedLang().then((l) => homeUrl(_lang = l));
+  String _lang = 'sk';
+  late final Future<(UnmodifiableListView<UserScript>, String)> _ready =
+      Future.wait<Object>([_scripts, _start]).then(
+          (r) => (r[0] as UnmodifiableListView<UserScript>, r[1] as String));
+
+  static Future<String> _savedLang() async {
+    try {
+      final c = await CookieManager.instance()
+          .getCookie(url: WebUri('https://$kHost/'), name: kLangCookie);
+      final v = c?.value?.toString();
+      if (v != null && kLangs.contains(v)) return v;
+    } catch (_) {}
+    return 'sk';
+  }
+
+  void _rememberLang(WebUri? url) {
+    // UIS separates parameters with ";" as well as "&"
+    if (url == null || url.host != kHost) return;
+    final lang = RegExp(r'[?;&]lang=([a-z]+)').firstMatch(url.toString())?.group(1);
+    if (lang == null || !kLangs.contains(lang) || lang == _lang) return;
+    _lang = lang;
+    CookieManager.instance().setCookie(
+      url: WebUri('https://$kHost/'),
+      name: kLangCookie,
+      value: lang,
+      path: '/',
+      isSecure: true,
+      expiresDate: DateTime.now().add(const Duration(days: 365)).millisecondsSinceEpoch,
+    );
+  }
+
   InAppWebViewController? _web;
   late final PullToRefreshController _refresh = PullToRefreshController(
     settings: PullToRefreshSettings(color: kAccent),
@@ -86,13 +124,13 @@ class _HomePageState extends State<HomePage> {
   void _menu(String action) {
     switch (action) {
       case 'home':
-        _web?.loadUrl(urlRequest: URLRequest(url: WebUri(kHome)));
+        _web?.loadUrl(urlRequest: URLRequest(url: WebUri(homeUrl(_lang))));
       case 'reload':
         _web?.reload();
       case 'about':
         Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => AboutPage(onDataCleared: () {
-            _web?.loadUrl(urlRequest: URLRequest(url: WebUri(kHome)));
+            _web?.loadUrl(urlRequest: URLRequest(url: WebUri(homeUrl(_lang))));
           }),
         ));
     }
@@ -107,8 +145,8 @@ class _HomePageState extends State<HomePage> {
       },
       child: Scaffold(
         backgroundColor: _bar,
-        body: _page(FutureBuilder<UnmodifiableListView<UserScript>>(
-          future: _scripts,
+        body: _page(FutureBuilder<(UnmodifiableListView<UserScript>, String)>(
+          future: _ready,
           builder: (context, snap) {
             if (snap.hasError) {
               return Center(child: Text('Chyba pri načítaní štýlov: ${snap.error}'));
@@ -117,8 +155,8 @@ class _HomePageState extends State<HomePage> {
               return const Center(child: CircularProgressIndicator(color: kAccent));
             }
             return InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(kHome)),
-              initialUserScripts: snap.data,
+              initialUrlRequest: URLRequest(url: WebUri(snap.data!.$2)),
+              initialUserScripts: snap.data!.$1,
               pullToRefreshController: _refresh,
               initialSettings: InAppWebViewSettings(
                 // UIS shows "browser not supported" for the stock WebView
@@ -137,7 +175,8 @@ class _HomePageState extends State<HomePage> {
                 setState(() => _progress = p / 100);
                 if (p == 100) _refresh.endRefreshing();
               },
-              onLoadStop: (c, __) {
+              onLoadStop: (c, url) {
+                _rememberLang(url);
                 _refresh.endRefreshing();
                 _matchBars(c);
               },
