@@ -22,6 +22,7 @@ const _mainJs = [
   'header.js',
   'motion.js',
   'sizes.js',
+  'emails.js',
 ];
 
 /// manifest: *://is.stuba.sk/auth/*, *://is.stuba.sk/system/login.pl*
@@ -34,7 +35,26 @@ const _idle = <(String, List<String>)>[
     ['studies.js'],
   ),
   (r'^\/auth\/katalog\/rozvrhy_view\.pl', ['i18n.js', 'timetable.js']),
+  (r'^\/(auth\/)?lide\/', ['people.js']),
 ];
+
+/// popup.html with its stylesheet and scripts inlined, for the app's settings
+/// sheet (assets/js/app_settings.js). update.js is left out: the app is
+/// updated from its own releases, not the extension's.
+Future<String> _popupDocument() async {
+  var html = await _text('popup.html');
+  html = html.replaceAll(RegExp(r'<link[^>]*>\s*'), '');
+  final themes = await _text('themes.css');
+  final at = html.indexOf('<style>');
+  if (at >= 0) html = html.replaceRange(at, at + 7, '<style>\n$themes\n');
+  for (final f in ['dom.js', 'i18n.js', 'popup.js']) {
+    final js = (await _text(f)).replaceAll('</script', r'<\/script');
+    final tag = '<script src="$f"></script>';
+    final i = html.indexOf(tag);
+    if (i >= 0) html = html.replaceRange(i, i + tag.length, '<script>\n$js\n</script>');
+  }
+  return html.replaceAll(RegExp(r'<script src="[^"]*"></script>\s*'), '');
+}
 
 UserScript _script(String name, String source) => UserScript(
       groupName: 'betteruis',
@@ -97,12 +117,26 @@ Future<Map<String, String>> _assetUrls() async {
   return out;
 }
 
+const _cookieBarNo = r'''
+(function () {
+  if (!/(^|; )cookiebar=/.test(document.cookie)) {
+    document.cookie = 'cookiebar=CookieDisallowed; max-age=31536000; path=/; SameSite=Lax; Secure';
+  }
+  var s = document.createElement('style');
+  s.textContent = '#cookie-bar { display: none !important; }';
+  document.documentElement.appendChild(s);
+})();
+''';
+
 Future<UnmodifiableListView<UserScript>> buildUserScripts() async {
   final scripts = <UserScript>[];
 
   final shim = await rootBundle.loadString('assets/js/chrome_shim.js');
   final assets = jsonEncode(await _assetUrls());
   scripts.add(_script('chrome_shim.js', 'window.__betterUisAssets = $assets;\n$shim'));
+
+  // UIS cookie bar: answer "no" (only essential cookies) once, never show it
+  scripts.add(_script('cookie bar', _cookieBarNo));
 
   scripts.add(_script(
     'main css',
@@ -116,6 +150,12 @@ Future<UnmodifiableListView<UserScript>> buildUserScripts() async {
   for (final f in _mainJs) {
     scripts.add(_script(f, await _text(f)));
   }
+
+  final popup = jsonEncode(await _popupDocument());
+  final version = jsonEncode(await extensionVersion());
+  final settings = await rootBundle.loadString('assets/js/app_settings.js');
+  scripts.add(_script('app_settings.js',
+      'window.__betterUisPopup = $popup;\nwindow.__betterUisVersion = $version;\n$settings'));
 
   for (final (paths, files) in _idle) {
     for (final f in files) {

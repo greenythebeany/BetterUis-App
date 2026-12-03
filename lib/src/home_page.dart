@@ -30,6 +30,29 @@ class _HomePageState extends State<HomePage> {
     onRefresh: () => _web?.reload(),
   );
   double _progress = 0;
+  // status / navigation bar strips take the page's own background
+  Color _bar = const Color(0xFFF7F6F7);
+
+  Future<void> _matchBars(InAppWebViewController c) async {
+    final css = await c.evaluateJavascript(
+        source: 'getComputedStyle(document.body).backgroundColor');
+    final m = RegExp(r'rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?')
+        .firstMatch('$css');
+    if (m == null || m.group(4) == '0') return;
+    final color = Color.fromARGB(
+        255, int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
+    if (!mounted || color == _bar) return;
+    final dark = color.computeLuminance() < 0.4;
+    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarContrastEnforced: false,
+      statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+      systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+    ));
+    setState(() => _bar = color);
+  }
 
   static bool _isUis(Uri? uri) =>
       uri != null && uri.scheme == 'https' && uri.host == kHost;
@@ -83,7 +106,7 @@ class _HomePageState extends State<HomePage> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: _bar,
         body: _page(FutureBuilder<UnmodifiableListView<UserScript>>(
           future: _scripts,
           builder: (context, snap) {
@@ -114,7 +137,10 @@ class _HomePageState extends State<HomePage> {
                 setState(() => _progress = p / 100);
                 if (p == 100) _refresh.endRefreshing();
               },
-              onLoadStop: (_, __) => _refresh.endRefreshing(),
+              onLoadStop: (c, __) {
+                _refresh.endRefreshing();
+                _matchBars(c);
+              },
               onReceivedError: (_, req, __) {
                 if (req.isForMainFrame ?? true) _refresh.endRefreshing();
               },
@@ -125,7 +151,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // No app bar: the page runs up to a plain white strip behind the status
+  // No app bar: the page runs up to a strip in the page's own background colour behind the status
   // bar (wifi, battery, camera), with the load progress as a thin line on
   // the page's top edge. Long-press the strip for the menu.
   Widget _page(Widget web) {
