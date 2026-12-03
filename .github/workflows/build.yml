@@ -47,7 +47,7 @@ jobs:
 
       - run: flutter pub get
 
-      - name: Launcher icon (adaptive: background + foreground + monochrome)
+      - name: Launcher icon (adaptive, with monochrome layer)
         run: dart run flutter_launcher_icons
 
       - run: flutter analyze --no-fatal-infos lib
