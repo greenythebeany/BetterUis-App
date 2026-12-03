@@ -5,10 +5,14 @@ import 'src/home_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // edge to edge: the app draws behind the status and navigation bars (white,
+  // dark icons) - home_page.dart keeps the page clear of them
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarContrastEnforced: false,
     statusBarIconBrightness: Brightness.dark,
-    systemNavigationBarColor: Colors.white,
     systemNavigationBarIconBrightness: Brightness.dark,
   ));
   runApp(const BetterUisApp());

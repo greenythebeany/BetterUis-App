@@ -84,31 +84,7 @@ class _HomePageState extends State<HomePage> {
       },
       child: Scaffold(
         backgroundColor: Colors.white,
-        appBar: AppBar(
-          toolbarHeight: 44,
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          titleSpacing: 16,
-          title: const Text('BetterUis',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-          actions: [
-            PopupMenuButton<String>(
-              onSelected: _menu,
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'home', child: Text('Domov')),
-                PopupMenuItem(value: 'reload', child: Text('Obnoviť')),
-                PopupMenuItem(value: 'about', child: Text('O aplikácii')),
-              ],
-            ),
-          ],
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(2),
-            child: _progress < 1
-                ? LinearProgressIndicator(value: _progress, minHeight: 2, color: kAccent)
-                : const SizedBox(height: 2),
-          ),
-        ),
-        body: FutureBuilder<UnmodifiableListView<UserScript>>(
+        body: _page(FutureBuilder<UnmodifiableListView<UserScript>>(
           future: _scripts,
           builder: (context, snap) {
             if (snap.hasError) {
@@ -144,8 +120,58 @@ class _HomePageState extends State<HomePage> {
               },
             );
           },
-        ),
+        )),
       ),
     );
+  }
+
+  // No app bar: the page runs up to a plain white strip behind the status
+  // bar (wifi, battery, camera), with the load progress as a thin line on
+  // the page's top edge. Long-press the strip for the menu.
+  Widget _page(Widget web) {
+    final top = MediaQuery.paddingOf(context).top;
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return Column(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPressStart: (d) => _openMenu(d.globalPosition),
+          child: SizedBox(height: top, width: double.infinity),
+        ),
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(child: web),
+              if (_progress < 1)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(
+                    value: _progress,
+                    minHeight: 2,
+                    color: kAccent,
+                    backgroundColor: Colors.transparent,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        SizedBox(height: bottom),
+      ],
+    );
+  }
+
+  Future<void> _openMenu(Offset at) async {
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: const [
+        PopupMenuItem(value: 'home', child: Text('Domov')),
+        PopupMenuItem(value: 'reload', child: Text('Obnoviť')),
+        PopupMenuItem(value: 'about', child: Text('O aplikácii')),
+      ],
+    );
+    if (action != null) _menu(action);
   }
 }
