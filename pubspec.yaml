@@ -1,0 +1,35 @@
+name: betteruis
+description: "BetterUis - neoficiálna Android aplikácia pre is.stuba.sk s dizajnom rozšírenia BetterUis."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_inappwebview: ^6.1.5
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/js/
+    - assets/ext/
+    - assets/ext/fonts/
+
+# Adaptive icon in layers (background colour + foreground glyph + monochrome
+# glyph for Android 13+ themed icons / Nothing OS), see tool/make_icon_layers.py.
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/icon/legacy.png
+  min_sdk_android: 21
+  adaptive_icon_background: "#7e112e"
+  adaptive_icon_foreground: assets/icon/foreground.png
+  adaptive_icon_monochrome: assets/icon/monochrome.png
