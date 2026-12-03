@@ -90,7 +90,19 @@
   };
   api.runtime = api.runtime || {};
   api.runtime.getURL = function (path) { return assets[String(path).replace(/^\//, '')] || ''; };
-  api.runtime.onMessage = api.runtime.onMessage || noopEvent;
+  // content.js listens here for the popup's chrome.tabs.sendMessage; the
+  // app's settings sheet (app_settings.js) delivers through __betterUisDispatch
+  var messageListeners = [];
+  api.runtime.onMessage = {
+    addListener: function (fn) { messageListeners.push(fn); },
+    removeListener: function (fn) { messageListeners = messageListeners.filter(function (l) { return l !== fn; }); },
+    hasListener: function (fn) { return messageListeners.indexOf(fn) !== -1; }
+  };
+  window.__betterUisDispatch = function (message) {
+    messageListeners.slice().forEach(function (fn) {
+      try { fn(message, { id: api.runtime.id }, function () {}); } catch (e) { console.error(e); }
+    });
+  };
   api.runtime.sendMessage = api.runtime.sendMessage || function () { return Promise.resolve(); };
   api.runtime.id = api.runtime.id || 'betteruis-app';
   api.i18n = api.i18n || {
