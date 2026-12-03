@@ -47,6 +47,14 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Patch flutter_inappwebview_android for current AGP
+        # 1.1.3 (latest stable) still uses proguard-android.txt, which AGP now
+        # rejects; upstream master already switched to the -optimize variant.
+        run: |
+          f=$(ls "$PUB_CACHE"/hosted/pub.dev/flutter_inappwebview_android-*/android/build.gradle)
+          sed -i "s/proguard-android.txt/proguard-android-optimize.txt/" $f
+          ! grep -n "proguard-android.txt" $f
+
       - name: Launcher icon (adaptive, with monochrome layer)
         run: dart run flutter_launcher_icons
 
