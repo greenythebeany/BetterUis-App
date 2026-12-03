@@ -6,7 +6,7 @@ set -euo pipefail
 EXT="${1:-../BetterAis}"
 cd "$(dirname "$0")/.."
 DEST=assets/ext
-FILES="layout.js dom.js content.js loader.js icons.js mobile.js i18n.js header.js motion.js sizes.js studies.js timetable.js emails.js people.js popup.html popup.js style.css themes.css nothing.css login.css"
+FILES="layout.js dom.js content.js loader.js icons.js mobile.js i18n.js header.js motion.js sizes.js studies.js timetable.js emails.js people.js documents.js popup.html popup.js style.css themes.css nothing.css login.css"
 rm -rf "$DEST"
 mkdir -p "$DEST/fonts"
 for f in $FILES; do cp "$EXT/$f" "$DEST/$f"; done

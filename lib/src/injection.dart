@@ -36,6 +36,7 @@ const _idle = <(String, List<String>)>[
   ),
   (r'^\/auth\/katalog\/rozvrhy_view\.pl', ['i18n.js', 'timetable.js']),
   (r'^\/(auth\/)?lide\/', ['people.js']),
+  (r'^\/auth\/dok_server\/dokumenty_cteni\.pl', ['documents.js']),
 ];
 
 /// popup.html with its stylesheet and scripts inlined, for the app's settings
