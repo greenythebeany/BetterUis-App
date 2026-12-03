@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Mirrors the extension's manifest.json content_scripts: the same files, in
 /// the same order, on the same paths. The files are copied from the extension
@@ -147,16 +148,96 @@ const _cookieBarNo = r'''
 })();
 ''';
 
+/// JavaScript handler (home_page.dart) that recolours the status and
+/// navigation bar strips and the loading indicators: (body background,
+/// accent), both computed CSS colours.
+const kBarHandler = 'betteruisBar';
+
+/// JavaScript handler (home_page.dart) that keeps the extension settings
+/// (chrome_shim.js storage, one JSON string) in SharedPreferences.
+const kStoreHandler = 'betteruisStore';
+
+/// The WebView writes localStorage to disk late, so a change made shortly
+/// before the app is closed was lost (the theme came back light). The shim
+/// mirrors every write here; the next launch hands it back as
+/// window.__betterUisSeed.
+const _storeKey = 'extensionStorage';
+
+Future<String?> _storedSettings() async {
+  try {
+    return (await SharedPreferences.getInstance()).getString(_storeKey);
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> storeSettings(String json) async =>
+    (await SharedPreferences.getInstance()).setString(_storeKey, json);
+
+Future<void> clearStoredSettings() async =>
+    (await SharedPreferences.getInstance()).remove(_storeKey);
+
+/// Theme, style or colour changes (settings sheet, system dark mode) restyle
+/// the page without a load, so onLoadStop never sees them: report the body
+/// background and the accent whenever <html> or <body> attributes change,
+/// and again after the theme's transition has settled.
+/// window.__betterUisBars() reports again unconditionally (onLoadStop).
+const _barWatch = r'''
+(function () {
+  var last = '';
+  function accent() {
+    var probe = document.createElement('i');
+    probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:var(--link)';
+    document.body.appendChild(probe);
+    var c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  }
+  function send() {
+    var bridge = window.flutter_inappwebview;
+    if (!document.body || !bridge || !bridge.callHandler) return;
+    var bg = getComputedStyle(document.body).backgroundColor;
+    var link = accent();
+    if (bg + link === last) return;
+    last = bg + link;
+    bridge.callHandler('betteruisBar', bg, link);
+  }
+  window.__betterUisBars = function () { last = ''; send(); };
+  function soon() {
+    send();
+    requestAnimationFrame(send);
+    setTimeout(send, 250);
+    setTimeout(send, 700);
+  }
+  function watch() {
+    var mo = new MutationObserver(soon);
+    var opts = { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-style'] };
+    mo.observe(document.documentElement, opts);
+    mo.observe(document.body, opts);
+    document.addEventListener('transitionend', function (e) {
+      if (e.target === document.body || e.target === document.documentElement) send();
+    }, true);
+    send();
+  }
+  window.addEventListener('flutterInAppWebViewPlatformReady', send);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch);
+  else watch();
+})();
+''';
+
 Future<UnmodifiableListView<UserScript>> buildUserScripts() async {
   final scripts = <UserScript>[];
 
   final shim = await rootBundle.loadString('assets/js/chrome_shim.js');
   final assets = jsonEncode(await _assetUrls());
-  scripts.add(_script('chrome_shim.js', 'window.__betterUisAssets = $assets;\n$shim'));
+  final seed = jsonEncode(await _storedSettings());
+  scripts.add(_script('chrome_shim.js',
+      'window.__betterUisAssets = $assets;\nwindow.__betterUisSeed = $seed;\n$shim'));
 
   // UIS cookie bar: answer "no" (only essential cookies) once, never show it
   scripts.add(_script('cookie bar', _cookieBarNo));
   scripts.add(_script('remember login', _rememberLogin));
+  scripts.add(_script('bar colour', _barWatch));
 
   scripts.add(_script(
     'main css',
