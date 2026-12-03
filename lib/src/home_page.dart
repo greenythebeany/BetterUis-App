@@ -9,6 +9,9 @@ import '../main.dart' show kAccent;
 import 'about_page.dart';
 import 'injection.dart';
 
+const kChromeUserAgent =
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
 const kHome = 'https://is.stuba.sk/?lang=sk';
 const kHost = 'is.stuba.sk';
 
@@ -119,6 +122,9 @@ class _HomePageState extends State<HomePage> {
               initialUserScripts: snap.data,
               pullToRefreshController: _refresh,
               initialSettings: InAppWebViewSettings(
+                // UIS shows "browser not supported" for the stock WebView
+                // user agent ("; wv", "Version/4.0"); present as mobile Chrome
+                userAgent: kChromeUserAgent,
                 useShouldOverrideUrlLoading: true,
                 supportMultipleWindows: false,
                 javaScriptCanOpenWindowsAutomatically: false,
