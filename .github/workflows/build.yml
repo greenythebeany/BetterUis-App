@@ -60,8 +60,24 @@ jobs:
 
       - run: flutter analyze --no-fatal-infos lib
 
-      - name: Build release APK (debug-signed)
+      - name: Build release APK
         run: flutter build apk --release
+
+      - name: Sign with the BetterUis release key
+        # One fixed key (repo secrets), so every version installs over the
+        # previous one. Builds without the secrets (fork PRs) stay
+        # debug-signed.
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "no signing key: APK stays debug-signed"; exit 0; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-type PKCS12             --ks-key-alias betteruis --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD "$apk"
+          "$tools/apksigner" verify --print-certs "$apk" | head -3
+          rm -f "$RUNNER_TEMP/release.p12"
 
       - name: Rename APK
         id: apk
