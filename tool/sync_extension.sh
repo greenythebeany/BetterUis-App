@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Copies the BetterUis extension's content scripts, CSS and fonts into
+# assets/ext/, so the extension repo stays the single source.
+# usage: tool/sync_extension.sh [path-to-extension]   (default ../BetterAis)
+set -euo pipefail
+EXT="${1:-../BetterAis}"
+cd "$(dirname "$0")/.."
+DEST=assets/ext
+FILES="layout.js dom.js content.js loader.js icons.js mobile.js i18n.js header.js motion.js sizes.js studies.js timetable.js style.css themes.css nothing.css login.css"
+rm -rf "$DEST"
+mkdir -p "$DEST/fonts"
+for f in $FILES; do cp "$EXT/$f" "$DEST/$f"; done
+cp "$EXT"/fonts/*.woff2 "$EXT"/fonts/LICENSE-*.txt "$DEST/fonts/"
+grep -o '"version": *"[^"]*"' "$EXT/manifest.json" | sed 's/.*"\([^"]*\)"$/\1/' > "$DEST/VERSION"
+echo "synced extension $(cat "$DEST/VERSION") from $EXT"

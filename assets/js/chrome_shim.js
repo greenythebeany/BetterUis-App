@@ -1,0 +1,101 @@
+// Minimal stand-in for the extension APIs the BetterUis content scripts call
+// (chrome.storage.local, chrome.storage.onChanged, chrome.runtime, chrome.i18n).
+// Storage lives in is.stuba.sk's localStorage under one key; nothing leaves
+// the device. window.__betterUisAssets (set by the app) maps extension paths
+// such as fonts/x.woff2 to data: URLs for chrome.runtime.getURL.
+(function () {
+  'use strict';
+  if (window.__betterUisShim) return;
+  window.__betterUisShim = true;
+
+  var KEY = 'betteruis-app:storage';
+  var listeners = [];
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; }
+  }
+  function save(data) {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (_) { /* quota / disabled */ }
+  }
+  function clone(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
+  function emit(changes) {
+    if (!Object.keys(changes).length) return;
+    listeners.slice().forEach(function (fn) {
+      try { fn(changes, 'local'); } catch (e) { console.error(e); }
+    });
+  }
+  function done(cb, value) {
+    if (typeof cb === 'function') { setTimeout(function () { cb(value); }, 0); return undefined; }
+    return Promise.resolve(value);
+  }
+
+  var local = {
+    get: function (keys, cb) {
+      if (typeof keys === 'function') { cb = keys; keys = null; }
+      var data = load();
+      var out = {};
+      if (keys == null) {
+        out = clone(data);
+      } else if (typeof keys === 'string') {
+        if (keys in data) out[keys] = clone(data[keys]);
+      } else if (Array.isArray(keys)) {
+        keys.forEach(function (k) { if (k in data) out[k] = clone(data[k]); });
+      } else if (typeof keys === 'object') {
+        Object.keys(keys).forEach(function (k) { out[k] = k in data ? clone(data[k]) : keys[k]; });
+      }
+      return done(cb, out);
+    },
+    set: function (items, cb) {
+      var data = load();
+      var changes = {};
+      Object.keys(items || {}).forEach(function (k) {
+        changes[k] = { oldValue: clone(data[k]), newValue: clone(items[k]) };
+        data[k] = clone(items[k]);
+      });
+      save(data);
+      emit(changes);
+      return done(cb);
+    },
+    remove: function (keys, cb) {
+      var data = load();
+      var changes = {};
+      [].concat(keys).forEach(function (k) {
+        if (k in data) { changes[k] = { oldValue: data[k] }; delete data[k]; }
+      });
+      save(data);
+      emit(changes);
+      return done(cb);
+    },
+    clear: function (cb) {
+      var data = load();
+      var changes = {};
+      Object.keys(data).forEach(function (k) { changes[k] = { oldValue: data[k] }; });
+      save({});
+      emit(changes);
+      return done(cb);
+    }
+  };
+
+  var noopEvent = { addListener: function () {}, removeListener: function () {}, hasListener: function () { return false; } };
+  var assets = window.__betterUisAssets || {};
+
+  var api = window.chrome || {};
+  api.storage = {
+    local: local,
+    onChanged: {
+      addListener: function (fn) { listeners.push(fn); },
+      removeListener: function (fn) { listeners = listeners.filter(function (l) { return l !== fn; }); },
+      hasListener: function (fn) { return listeners.indexOf(fn) !== -1; }
+    }
+  };
+  api.runtime = api.runtime || {};
+  api.runtime.getURL = function (path) { return assets[String(path).replace(/^\//, '')] || ''; };
+  api.runtime.onMessage = api.runtime.onMessage || noopEvent;
+  api.runtime.sendMessage = api.runtime.sendMessage || function () { return Promise.resolve(); };
+  api.runtime.id = api.runtime.id || 'betteruis-app';
+  api.i18n = api.i18n || {
+    getMessage: function () { return ''; },
+    getUILanguage: function () { return navigator.language || 'sk'; }
+  };
+  window.chrome = api;
+})();
