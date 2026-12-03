@@ -11,33 +11,52 @@
   var KEY = 'betteruis-app:storage';
   var listeners = [];
 
-  // The app keeps a copy (SharedPreferences) because the WebView writes
-  // localStorage to disk late and loses recent changes when the app is
-  // closed. window.__betterUisSeed is that copy at app launch: it wins on
-  // the first page of the launch only (sessionStorage lives as long as the
-  // WebView), later pages see this session's own writes.
+  // Not localStorage: UIS's cookie bar wipes it on every page once cookies
+  // are declined (the app declines them), so settings never survived a
+  // click. sessionStorage is left alone and lasts as long as the WebView;
+  // the app keeps the copy that outlives it (SharedPreferences, handler
+  // betteruisStore) and hands it back at launch as window.__betterUisSeed.
+  var store = window.sessionStorage;
   function persist(json) {
     var bridge = window.flutter_inappwebview;
     if (bridge && bridge.callHandler) bridge.callHandler('betteruisStore', json);
     else window.addEventListener('flutterInAppWebViewPlatformReady', function () { persist(json); }, { once: true });
   }
+  function raw() {
+    try { return store.getItem(KEY); } catch (_) { return null; }
+  }
   try {
-    if (!sessionStorage.getItem('betteruis-app:seeded')) {
-      sessionStorage.setItem('betteruis-app:seeded', '1');
+    if (raw() === null) {
       var seed = window.__betterUisSeed;
-      if (typeof seed === 'string') localStorage.setItem(KEY, seed);
-      else if (localStorage.getItem(KEY)) persist(localStorage.getItem(KEY));
+      store.setItem(KEY, typeof seed === 'string' ? seed : '{}');
     }
   } catch (_) { /* storage disabled */ }
 
   function load() {
-    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; }
+    try { return JSON.parse(raw()) || {}; } catch (_) { return {}; }
   }
   function save(data) {
     var json = JSON.stringify(data);
-    try { localStorage.setItem(KEY, json); } catch (_) { /* quota / disabled */ }
+    try { store.setItem(KEY, json); } catch (_) { /* quota / disabled */ }
     persist(json);
   }
+
+  // content.js paints at once from its own localStorage cache (betterais:*)
+  // and only then reads chrome.storage; the cookie bar wiped that cache too,
+  // so every page flashed the default look. Put it back before content.js.
+  (function restoreCache() {
+    var d = load();
+    function put(key, value) {
+      if (value === undefined || value === null) return;
+      try { localStorage.setItem('betterais:' + key, typeof value === 'string' ? value : JSON.stringify(value)); } catch (_) { /* disabled */ }
+    }
+    put('theme', d.theme);
+    put('linkColor', d.linkColor);
+    put('forcedTheme', d.forcedTheme);
+    put('uiStyle', d.uiStyle);
+    put('schedule', d.schedule);
+    if (typeof d.animations === 'boolean') put('animations', String(d.animations));
+  })();
   function clone(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
   function emit(changes) {
     if (!Object.keys(changes).length) return;

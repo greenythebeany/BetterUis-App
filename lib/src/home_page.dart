@@ -17,8 +17,9 @@ const kHost = 'is.stuba.sk';
 
 /// The app opens on the personal administration (/auth/); signed out, UIS
 /// shows its login form there. Language: the last one used in UIS (lang= in
-/// the address), kept in a cookie of our own on is.stuba.sk.
-const kLangCookie = 'betteruis-lang';
+/// the address), kept in SharedPreferences - not a cookie: UIS's cookie bar
+/// deletes every script-visible cookie once cookies are declined.
+const kLangPref = 'lang';
 const kLangs = {'sk', 'cz', 'en'};
 String homeUrl(String lang) => 'https://$kHost/auth/?lang=$lang';
 
@@ -39,9 +40,7 @@ class _HomePageState extends State<HomePage> {
 
   static Future<String> _savedLang() async {
     try {
-      final c = await CookieManager.instance()
-          .getCookie(url: WebUri('https://$kHost/'), name: kLangCookie);
-      final v = c?.value?.toString();
+      final v = (await SharedPreferences.getInstance()).getString(kLangPref);
       if (v != null && kLangs.contains(v)) return v;
     } catch (_) {}
     return 'sk';
@@ -53,14 +52,9 @@ class _HomePageState extends State<HomePage> {
     final lang = RegExp(r'[?;&]lang=([a-z]+)').firstMatch(url.toString())?.group(1);
     if (lang == null || !kLangs.contains(lang) || lang == _lang) return;
     _lang = lang;
-    CookieManager.instance().setCookie(
-      url: WebUri('https://$kHost/'),
-      name: kLangCookie,
-      value: lang,
-      path: '/',
-      isSecure: true,
-      expiresDate: DateTime.now().add(const Duration(days: 365)).millisecondsSinceEpoch,
-    );
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setString(kLangPref, lang))
+        .catchError((_) => false);
   }
 
   InAppWebViewController? _web;
