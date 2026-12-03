@@ -4,7 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'injection.dart';
 
-const kAppVersion = '0.1.0';
+const kAppVersion = '0.1.5';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key, required this.onDataCleared});
@@ -27,6 +27,7 @@ class AboutPage extends StatelessWidget {
     if (ok != true) return;
     await CookieManager.instance().deleteAllCookies();
     await WebStorageManager.instance().deleteAllData();
+    await clearStoredSettings();
     onDataCleared();
     if (context.mounted) Navigator.pop(context);
   }

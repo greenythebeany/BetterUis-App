@@ -11,11 +11,32 @@
   var KEY = 'betteruis-app:storage';
   var listeners = [];
 
+  // The app keeps a copy (SharedPreferences) because the WebView writes
+  // localStorage to disk late and loses recent changes when the app is
+  // closed. window.__betterUisSeed is that copy at app launch: it wins on
+  // the first page of the launch only (sessionStorage lives as long as the
+  // WebView), later pages see this session's own writes.
+  function persist(json) {
+    var bridge = window.flutter_inappwebview;
+    if (bridge && bridge.callHandler) bridge.callHandler('betteruisStore', json);
+    else window.addEventListener('flutterInAppWebViewPlatformReady', function () { persist(json); }, { once: true });
+  }
+  try {
+    if (!sessionStorage.getItem('betteruis-app:seeded')) {
+      sessionStorage.setItem('betteruis-app:seeded', '1');
+      var seed = window.__betterUisSeed;
+      if (typeof seed === 'string') localStorage.setItem(KEY, seed);
+      else if (localStorage.getItem(KEY)) persist(localStorage.getItem(KEY));
+    }
+  } catch (_) { /* storage disabled */ }
+
   function load() {
     try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; }
   }
   function save(data) {
-    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (_) { /* quota / disabled */ }
+    var json = JSON.stringify(data);
+    try { localStorage.setItem(KEY, json); } catch (_) { /* quota / disabled */ }
+    persist(json);
   }
   function clone(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
   function emit(changes) {

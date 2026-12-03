@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../main.dart' show kAccent;
@@ -68,17 +69,50 @@ class _HomePageState extends State<HomePage> {
     onRefresh: () => _web?.reload(),
   );
   double _progress = 0;
-  // status / navigation bar strips take the page's own background
+  // status / navigation bar strips take the page's own background, the
+  // loading line and the pull-to-refresh spinner its accent; both kept for
+  // the next launch so the first load already has them
   Color _bar = const Color(0xFFF7F6F7);
+  Color _accent = kAccent;
+  static const _barPref = 'barColor';
+  static const _accentPref = 'accentColor';
 
-  Future<void> _matchBars(InAppWebViewController c) async {
-    final css = await c.evaluateJavascript(
-        source: 'getComputedStyle(document.body).backgroundColor');
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      final bar = prefs.getInt(_barPref);
+      final accent = prefs.getInt(_accentPref);
+      if (!mounted) return;
+      if (bar != null) _setBar(Color(bar));
+      if (accent != null) _setAccent(Color(accent));
+    }).catchError((_) {});
+  }
+
+  /// A computed CSS colour, "rgb(r, g, b)" or "rgba(r, g, b, a)"; null when
+  /// missing or fully transparent.
+  static Color? _cssColor(Object? css) {
     final m = RegExp(r'rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?')
         .firstMatch('$css');
-    if (m == null || m.group(4) == '0') return;
-    final color = Color.fromARGB(
+    if (m == null || m.group(4) == '0') return null;
+    return Color.fromARGB(
         255, int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
+  }
+
+  /// From the page (injection.dart, _barWatch): on every load and whenever
+  /// the theme, style or accent changes without one.
+  void _onPageColors(List<dynamic> args) {
+    final bar = _cssColor(args.isNotEmpty ? args[0] : null);
+    final accent = _cssColor(args.length > 1 ? args[1] : null);
+    SharedPreferences.getInstance().then((prefs) {
+      if (bar != null) prefs.setInt(_barPref, bar.toARGB32());
+      if (accent != null) prefs.setInt(_accentPref, accent.toARGB32());
+    }).catchError((_) {});
+    if (bar != null) _setBar(bar);
+    if (accent != null) _setAccent(accent);
+  }
+
+  void _setBar(Color color) {
     if (!mounted || color == _bar) return;
     final dark = color.computeLuminance() < 0.4;
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
@@ -90,6 +124,12 @@ class _HomePageState extends State<HomePage> {
       systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
     ));
     setState(() => _bar = color);
+  }
+
+  void _setAccent(Color color) {
+    if (!mounted || color == _accent) return;
+    _refresh.setColor(color);
+    setState(() => _accent = color);
   }
 
   static bool _isUis(Uri? uri) =>
@@ -169,7 +209,16 @@ class _HomePageState extends State<HomePage> {
                 transparentBackground: false,
                 useHybridComposition: true,
               ),
-              onWebViewCreated: (c) => _web = c,
+              onWebViewCreated: (c) {
+                _web = c;
+                c.addJavaScriptHandler(handlerName: kBarHandler, callback: _onPageColors);
+                c.addJavaScriptHandler(
+                  handlerName: kStoreHandler,
+                  callback: (args) {
+                    if (args.isNotEmpty && args.first is String) storeSettings(args.first as String);
+                  },
+                );
+              },
               shouldOverrideUrlLoading: _route,
               onProgressChanged: (_, p) {
                 setState(() => _progress = p / 100);
@@ -178,7 +227,7 @@ class _HomePageState extends State<HomePage> {
               onLoadStop: (c, url) {
                 _rememberLang(url);
                 _refresh.endRefreshing();
-                _matchBars(c);
+                c.evaluateJavascript(source: 'window.__betterUisBars && window.__betterUisBars()');
               },
               onReceivedError: (_, req, __) {
                 if (req.isForMainFrame ?? true) _refresh.endRefreshing();
@@ -215,7 +264,7 @@ class _HomePageState extends State<HomePage> {
                   child: LinearProgressIndicator(
                     value: _progress,
                     minHeight: 2,
-                    color: kAccent,
+                    color: _accent,
                     backgroundColor: Colors.transparent,
                   ),
                 ),
