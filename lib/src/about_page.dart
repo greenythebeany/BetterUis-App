@@ -4,7 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'injection.dart';
 
-const kAppVersion = '0.1.6';
+const kAppVersion = '0.1.7';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key, required this.onDataCleared});
