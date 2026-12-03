@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'src/home_page.dart';
 
@@ -15,6 +16,10 @@ void main() {
     statusBarIconBrightness: Brightness.dark,
     systemNavigationBarIconBrightness: Brightness.dark,
   ));
+  // Prereleases: the page can be inspected from chrome://inspect over USB
+  // debugging, as Chrome's own tabs can - the only way to see what the
+  // injected scripts do inside Android's WebView. Off for a store release.
+  InAppWebViewController.setWebContentsDebuggingEnabled(true);
   runApp(const BetterUisApp());
 }
 

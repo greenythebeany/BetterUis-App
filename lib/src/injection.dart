@@ -185,18 +185,35 @@ Future<void> clearStoredSettings() async =>
 const _barWatch = r'''
 (function () {
   var last = '';
+  var ctx = null;
+  // --link is a color-mix(), computed as "color(srgb ...)": paint it on a
+  // 1x1 canvas and read back plain "rgb(r, g, b)" for the app
+  function rgb(css) {
+    if (!ctx) {
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (/^rgba?\([^)]*,\s*0\)$/.test(css) || css === 'transparent') return css;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = '#000';
+    ctx.fillStyle = css;
+    ctx.fillRect(0, 0, 1, 1);
+    var d = ctx.getImageData(0, 0, 1, 1).data;
+    return 'rgb(' + d[0] + ', ' + d[1] + ', ' + d[2] + ')';
+  }
   function accent() {
-    var probe = document.createElement('i');
+    var probe = document.createElement('betteruis-probe');
     probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:var(--link)';
     document.body.appendChild(probe);
     var c = getComputedStyle(probe).color;
     probe.remove();
-    return c;
+    return rgb(c);
   }
   function send() {
     var bridge = window.flutter_inappwebview;
     if (!document.body || !bridge || !bridge.callHandler) return;
-    var bg = getComputedStyle(document.body).backgroundColor;
+    var bg = rgb(getComputedStyle(document.body).backgroundColor);
     var link = accent();
     if (bg + link === last) return;
     last = bg + link;
