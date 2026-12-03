@@ -117,6 +117,24 @@ Future<Map<String, String>> _assetUrls() async {
   return out;
 }
 
+/// Login page: "Toto je bezpečné zariadenie (30 dní)" ticked by default, so
+/// the app stays signed in for 30 days instead of until UIS drops the
+/// session cookie. Still a visible checkbox the user can untick.
+const _rememberLogin = r'''
+(function () {
+  if (!/^\/system\/login\.pl/.test(location.pathname)) return;
+  function tick() {
+    var box = document.getElementById('credential_cookie');
+    if (box && !box.hasAttribute('data-betteruis-ticked')) {
+      box.setAttribute('data-betteruis-ticked', '');
+      box.checked = true;
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick);
+  else tick();
+})();
+''';
+
 const _cookieBarNo = r'''
 (function () {
   if (!/(^|; )cookiebar=/.test(document.cookie)) {
@@ -137,6 +155,7 @@ Future<UnmodifiableListView<UserScript>> buildUserScripts() async {
 
   // UIS cookie bar: answer "no" (only essential cookies) once, never show it
   scripts.add(_script('cookie bar', _cookieBarNo));
+  scripts.add(_script('remember login', _rememberLogin));
 
   scripts.add(_script(
     'main css',
