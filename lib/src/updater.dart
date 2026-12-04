@@ -1,0 +1,98 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Update check, the way Triptych does it on Android: ask GitHub for the
+/// newest release of the app and compare it with the installed version. The
+/// app offers the APK (Android installs it over this one: same signing key);
+/// nothing is downloaded or installed on its own.
+
+const kAppVersion = '0.3.0';
+const kUpdateCheckPref = 'updateCheck';
+const _releases = 'https://api.github.com/repos/greenythebeany/BetterUis-App/releases?per_page=5';
+const _lastCheck = 'update.lastCheck';
+const _notified = 'update.notified';
+const _dismissed = 'update.dismissed';
+
+typedef Release = ({String version, String url});
+
+List<int>? parseSemver(String? s) {
+  final m = RegExp(r'(\d+)\.(\d+)\.(\d+)').firstMatch(s ?? '');
+  return m == null ? null : [for (var i = 1; i <= 3; i++) int.parse(m.group(i)!)];
+}
+
+bool isNewerVersion(List<int> a, List<int> b) {
+  for (var i = 0; i < 3; i++) {
+    if (a[i] != b[i]) return a[i] > b[i];
+  }
+  return false;
+}
+
+/// The newest published release (pre-releases count: every app build so
+/// far is one) when it's newer than this app, else null. The APK itself
+/// when the release has one, else the release page.
+Future<Release?> newerRelease() async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  try {
+    final req = await client.getUrl(Uri.parse(_releases));
+    req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
+    req.headers.set(HttpHeaders.userAgentHeader, 'BetterUis-App');
+    final res = await req.close().timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      return null;
+    }
+    final list = jsonDecode(await res.transform(utf8.decoder).join()) as List;
+    final current = parseSemver(kAppVersion)!;
+    for (final r in list.cast<Map<String, dynamic>>()) {
+      if (r['draft'] == true) continue;
+      final latest = parseSemver(r['tag_name'] as String?) ?? parseSemver(r['name'] as String?);
+      if (latest == null) continue;
+      if (!isNewerVersion(latest, current)) return null;
+      final apk = (r['assets'] as List? ?? const [])
+          .cast<Map<String, dynamic>>()
+          .where((a) => '${a['name']}'.endsWith('.apk'))
+          .map((a) => a['browser_download_url'] as String?)
+          .firstWhere((u) => u != null, orElse: () => null);
+      return (version: latest.join('.'), url: apk ?? r['html_url'] as String);
+    }
+    return null;
+  } catch (_) {
+    return null; // best effort: no update check this time
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<bool> updateCheckEnabled() async =>
+    (await SharedPreferences.getInstance()).getBool(kUpdateCheckPref) ?? true;
+
+Future<void> setUpdateCheck(bool on) async =>
+    (await SharedPreferences.getInstance()).setBool(kUpdateCheckPref, on);
+
+/// App start: a newer release the user hasn't dismissed.
+Future<Release?> updateForBanner() async {
+  if (!await updateCheckEnabled()) return null;
+  final r = await newerRelease();
+  if (r == null) return null;
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getString(_dismissed) == r.version ? null : r;
+}
+
+Future<void> dismissUpdate(String version) async =>
+    (await SharedPreferences.getInstance()).setString(_dismissed, version);
+
+/// Background (notifier.dart): at most once a day, one notification per
+/// new version.
+Future<void> backgroundUpdateCheck(
+    SharedPreferences prefs, Future<void> Function(String version, String url) notify) async {
+  if (!(prefs.getBool(kUpdateCheckPref) ?? true)) return;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  if (now - (prefs.getInt(_lastCheck) ?? 0) < const Duration(hours: 24).inMilliseconds) return;
+  await prefs.setInt(_lastCheck, now);
+  final r = await newerRelease();
+  if (r == null || prefs.getString(_notified) == r.version) return;
+  await prefs.setString(_notified, r.version);
+  await notify(r.version, r.url);
+}

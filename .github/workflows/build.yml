@@ -45,6 +45,11 @@ jobs:
         # the committed AndroidManifest.xml, lib/ and pubspec.yaml are kept.
         run: flutter create --platforms=android --org sk.greenybeany --project-name betteruis .
 
+      - name: App Gradle for flutter_local_notifications
+        # core library desugaring (required by the plugin since v10) and
+        # compileSdk 37; the gradle file comes from flutter create above
+        run: python3 tool/patch_gradle.py android/app/build.gradle.kts
+
       - run: flutter pub get
 
       - name: Patch flutter_inappwebview_android for current AGP
