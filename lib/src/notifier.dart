@@ -19,8 +19,12 @@ import 'updater.dart';
 /// check does nothing until the next sign-in.
 
 const kHost = 'is.stuba.sk';
+/// Desktop Chrome on Linux: UIS sends any "Android" user agent its Android
+/// markup (a "Stiahnuť" button that POSTs a form instead of the file link
+/// with its type icon), which BetterUis doesn't lay out and the WebView
+/// can't download; the page is laid out for the phone by width anyway.
 const kChromeUserAgent =
-    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const kNotifyPref = 'notify';
 const _task = 'uis-check';
