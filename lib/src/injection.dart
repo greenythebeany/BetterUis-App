@@ -21,6 +21,7 @@ const _mainJs = [
   'mobile.js',
   'i18n.js',
   'header.js',
+  'phone.js',
   'motion.js',
   'sizes.js',
   'emails.js',
