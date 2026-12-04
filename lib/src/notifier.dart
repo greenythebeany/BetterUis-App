@@ -154,7 +154,10 @@ class _Row {
 }
 
 /// New rows since the last run: one notification each, a single summary
-/// above three. The first run only remembers what is there.
+/// above three. The first run only remembers what is there. Only the first
+/// page is read, so an older row that moves up onto it (the ones above it
+/// were read or downloaded) isn't new: UIS numbers messages and documents
+/// in order, and a new one has a higher id than any seen before.
 Future<void> _diffRows(SharedPreferences prefs, String key, List<_Row> rows,
     Future<void> Function(_Row) one, Future<void> Function(int) many) async {
   if (rows.isEmpty) return;
@@ -162,7 +165,8 @@ Future<void> _diffRows(SharedPreferences prefs, String key, List<_Row> rows,
   final ids = rows.map((r) => '${r.id}').toList();
   if (seen != null) {
     final known = seen.toSet();
-    final fresh = rows.where((r) => !known.contains('${r.id}')).toList();
+    final newest = seen.map(int.tryParse).whereType<int>().fold(0, (a, b) => a > b ? a : b);
+    final fresh = rows.where((r) => !known.contains('${r.id}') && r.id > newest).toList();
     if (fresh.length > 3) {
       await many(fresh.length);
     } else {
