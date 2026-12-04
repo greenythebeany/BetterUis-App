@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// app offers the APK (Android installs it over this one: same signing key);
 /// nothing is downloaded or installed on its own.
 
-const kAppVersion = '0.3.0';
+const kAppVersion = '0.3.1';
 const kUpdateCheckPref = 'updateCheck';
 const _releases = 'https://api.github.com/repos/greenythebeany/BetterUis-App/releases?per_page=5';
 const _lastCheck = 'update.lastCheck';
