@@ -9,11 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../main.dart' show kAccent;
 import 'about_page.dart';
 import 'injection.dart';
-
-const kChromeUserAgent =
-    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-
-const kHost = 'is.stuba.sk';
+import 'notifier.dart';
+import 'updater.dart';
 
 /// The app opens on the personal administration (/auth/); signed out, UIS
 /// shows its login form there. Language: the last one used in UIS (lang= in
@@ -71,9 +68,61 @@ class _HomePageState extends State<HomePage> {
   static const _barPref = 'barColor';
   static const _accentPref = 'accentColor';
 
+  /// A notification's page, when it arrives before the WebView is ready.
+  String? _pending;
+
+  /// Notification tap: UIS pages open here, anything else (the update's
+  /// APK) outside the app.
+  void _openPayload(String payload) {
+    final uri = Uri.tryParse(payload.startsWith('/') ? 'https://$kHost$payload' : payload);
+    if (uri == null) return;
+    if (!_isUis(uri)) {
+      launchUrl(uri, mode: LaunchMode.externalApplication);
+      return;
+    }
+    final web = _web;
+    if (web == null) {
+      _pending = uri.toString();
+    } else {
+      web.loadUrl(urlRequest: URLRequest(url: WebUri(uri.toString())));
+    }
+  }
+
+  Future<void> _startNotifier() async {
+    try {
+      final launched = await initNotifier(_openPayload);
+      if (launched != null) _openPayload(launched);
+      final prefs = await SharedPreferences.getInstance();
+      // asked once, on the first launch with notifications; turned off or
+      // on later in "O aplikácii"
+      if (!(prefs.getBool('notify.asked') ?? false)) {
+        await prefs.setBool('notify.asked', true);
+        await requestNotificationPermission();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _offerUpdate() async {
+    final r = await updateForBanner();
+    if (r == null || !mounted) return;
+    final closed = ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Je dostupná nová verzia ${r.version}.'),
+      duration: const Duration(days: 1),
+      behavior: SnackBarBehavior.floating,
+      showCloseIcon: true,
+      action: SnackBarAction(
+        label: 'Stiahnuť',
+        onPressed: () => launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication),
+      ),
+    )).closed;
+    if (await closed == SnackBarClosedReason.dismiss) dismissUpdate(r.version);
+  }
+
   @override
   void initState() {
     super.initState();
+    _startNotifier();
+    Future.delayed(const Duration(seconds: 3), _offerUpdate);
     SharedPreferences.getInstance().then((prefs) {
       final bar = prefs.getInt(_barPref);
       final accent = prefs.getInt(_accentPref);
@@ -219,6 +268,11 @@ class _HomePageState extends State<HomePage> {
                 if (p == 100) _refresh.endRefreshing();
               },
               onLoadStop: (c, url) {
+                final pending = _pending;
+                if (pending != null) {
+                  _pending = null;
+                  c.loadUrl(urlRequest: URLRequest(url: WebUri(pending)));
+                }
                 _rememberLang(url);
                 _refresh.endRefreshing();
                 c.evaluateJavascript(source: 'window.__betterUisBars && window.__betterUisBars()');

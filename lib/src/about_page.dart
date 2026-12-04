@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'injection.dart';
-
-const kAppVersion = '0.1.9';
+import 'notifier.dart';
+import 'updater.dart';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key, required this.onDataCleared});
@@ -62,7 +63,9 @@ class AboutPage extends StatelessWidget {
             'nevidí, nespracúva ani neukladá. Ako bežný prehliadač si pamätá len '
             'cookies a nastavenia stránky, a to iba v tomto zariadení.',
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          const _Toggles(),
+          const SizedBox(height: 16),
           OutlinedButton.icon(
             icon: const Icon(Icons.logout),
             label: const Text('Odhlásiť a vymazať údaje'),
@@ -79,6 +82,62 @@ class AboutPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Notifications (notifier.dart) and the update check (updater.dart), both
+/// on by default.
+class _Toggles extends StatefulWidget {
+  const _Toggles();
+
+  @override
+  State<_Toggles> createState() => _TogglesState();
+}
+
+class _TogglesState extends State<_Toggles> {
+  bool _notify = true;
+  bool _updates = true;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _notify = prefs.getBool(kNotifyPref) ?? true;
+        _updates = prefs.getBool(kUpdateCheckPref) ?? true;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Upozornenia'),
+          subtitle: const Text(
+              'Nová pošta, nové dokumenty a zmeny v Zápisníku. Aplikácia ich kontroluje '
+              'približne každých 30 minút, kým si prihlásený.'),
+          value: _notify,
+          onChanged: (v) {
+            setState(() => _notify = v);
+            setNotifications(v);
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Kontrolovať aktualizácie'),
+          subtitle: const Text('Ponúkne novú verziu aplikácie z GitHubu.'),
+          value: _updates,
+          onChanged: (v) {
+            setState(() => _updates = v);
+            setUpdateCheck(v);
+          },
+        ),
+      ],
     );
   }
 }
