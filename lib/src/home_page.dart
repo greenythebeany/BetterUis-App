@@ -10,6 +10,7 @@ import '../main.dart' show kAccent;
 import 'about_page.dart';
 import 'injection.dart';
 import 'notifier.dart';
+import 'update_sheet.dart';
 import 'updater.dart';
 
 /// The app opens on the personal administration (/auth/); signed out, UIS
@@ -72,7 +73,7 @@ class _HomePageState extends State<HomePage> {
   String? _pending;
 
   /// Notification tap: UIS pages open here, anything else (the update's
-  /// APK) outside the app.
+  /// release page) outside the app.
   void _openPayload(String payload) {
     final uri = Uri.tryParse(payload.startsWith('/') ? 'https://$kHost$payload' : payload);
     if (uri == null) return;
@@ -105,17 +106,24 @@ class _HomePageState extends State<HomePage> {
   Future<void> _offerUpdate() async {
     final r = await updateForBanner();
     if (r == null || !mounted) return;
-    final closed = ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('Je dostupná nová verzia ${r.version}.'),
-      duration: const Duration(days: 1),
-      behavior: SnackBarBehavior.floating,
-      showCloseIcon: true,
-      action: SnackBarAction(
-        label: 'Stiahnuť',
-        onPressed: () => launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication),
+    final open = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: .45),
+      builder: (_) => UpdateSheet(
+        release: r,
+        accent: _accent,
+        dark: _bar.computeLuminance() < 0.4,
       ),
-    )).closed;
-    if (await closed == SnackBarClosedReason.dismiss) dismissUpdate(r.version);
+    );
+    if (open == true) {
+      launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication);
+    } else if (open == false) {
+      // "Neskôr": not again for this version; swiped away, it comes back
+      // on the next start
+      dismissUpdate(r.version);
+    }
   }
 
   @override
