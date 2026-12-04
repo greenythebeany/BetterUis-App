@@ -23,10 +23,13 @@ android/app/src/*
 !android/app/src/main/
 android/app/src/main/*
 !android/app/src/main/AndroidManifest.xml
-# notification icon (notifier.dart) and its keep rule; the rest of res/
+# MainActivity: downloads (home_page.dart _download); flutter create keeps it
+!android/app/src/main/kotlin/
+# notification icon (notifier.dart: the BetterUis hat, drawable-*dpi) and its keep rule; the rest of res/
 # comes from flutter create
 !android/app/src/main/res/
 android/app/src/main/res/*
+!android/app/src/main/res/drawable-*dpi/
 !android/app/src/main/res/drawable/
 android/app/src/main/res/drawable/*
 !android/app/src/main/res/drawable/ic_notification.xml

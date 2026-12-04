@@ -183,6 +183,101 @@ class _HomePageState extends State<HomePage> {
     setState(() => _accent = color);
   }
 
+  static const _downloads = MethodChannel('betteruis/download');
+
+  /// Content-Disposition's filename (RFC 5987 filename* first).
+  static String _fileName(DownloadStartRequest r) {
+    final d = r.contentDisposition ?? '';
+    final star = RegExp(r"filename\*\s*=\s*[^']*'[^']*'([^;]+)", caseSensitive: false).firstMatch(d);
+    if (star != null) {
+      try {
+        return Uri.decodeComponent(star.group(1)!.trim());
+      } catch (_) {}
+    }
+    final plain = RegExp(r'filename\s*=\s*"?([^";]+)"?', caseSensitive: false).firstMatch(d);
+    return plain?.group(1)?.trim() ?? r.suggestedFilename ?? '';
+  }
+
+  /// A file from UIS goes to Downloads via MainActivity.kt with the page's
+  /// cookies; anything else opens outside the app.
+  Future<void> _download(DownloadStartRequest req) async {
+    final url = req.url;
+    if (!_isUis(url)) {
+      launchUrl(url, mode: LaunchMode.externalApplication);
+      return;
+    }
+    String? name;
+    try {
+      final cookies = await CookieManager.instance().getCookies(url: url);
+      name = await _downloads.invokeMethod<String>('enqueue', {
+        'url': url.toString(),
+        'cookie': cookies.map((c) => '${c.name}=${c.value}').join('; '),
+        'userAgent': kChromeUserAgent,
+        'disposition': req.contentDisposition ?? '',
+        'mimeType': req.mimeType ?? '',
+        'name': _fileName(req),
+      });
+    } catch (_) {}
+    if (!mounted) return;
+    _toast(
+      name == null ? Icons.error_outline_rounded : Icons.download_rounded,
+      name == null ? 'Súbor sa nepodarilo stiahnuť' : 'Sťahuje sa',
+      name ?? 'Skús to znova',
+    );
+  }
+
+  /// A short note in the BetterUis look: a card in the page's own colours
+  /// (light or dark, from the bar colour) with an accent icon tile.
+  void _toast(IconData icon, String title, String detail) {
+    final dark = _bar.computeLuminance() < 0.4;
+    final surface = dark ? const Color(0xFF1B191A) : Colors.white;
+    final ink = dark ? const Color(0xFFF3F1F2) : const Color(0xFF1A1718);
+    final mute = dark ? const Color(0xFFA8A1A5) : const Color(0xFF6B6468);
+    final line = dark ? const Color(0xFF2E2A2C) : const Color(0xFFE7E2E4);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: surface,
+        elevation: 6,
+        margin: const EdgeInsets.fromLTRB(14, 0, 14, 96),
+        padding: const EdgeInsets.all(12),
+        duration: const Duration(seconds: 3),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: line),
+        ),
+        content: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: Color.alphaBlend(_accent.withValues(alpha: dark ? .22 : .12), surface),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: dark ? Colors.white : _accent, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(color: ink, fontSize: 15, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: mute, fontSize: 13.5)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ));
+  }
+
   static bool _isUis(Uri? uri) =>
       uri != null && uri.scheme == 'https' && uri.host == kHost;
 
@@ -271,6 +366,7 @@ class _HomePageState extends State<HomePage> {
                 );
               },
               shouldOverrideUrlLoading: _route,
+              onDownloadStartRequest: (_, req) => _download(req),
               onProgressChanged: (_, p) {
                 setState(() => _progress = p / 100);
                 if (p == 100) _refresh.endRefreshing();
