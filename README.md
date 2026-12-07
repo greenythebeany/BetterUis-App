@@ -6,7 +6,7 @@ Aplikácia otvorí [is.stuba.sk](https://is.stuba.sk/?lang=sk) v zabudovanom pre
 
 ## Stiahnuť
 
-**[BetterUis-v0.3.7.apk](https://github.com/greenythebeany/BetterUis-App/releases/download/v0.3.7/BetterUis-v0.3.7.apk)** (pre-release) · [všetky verzie](https://github.com/greenythebeany/BetterUis-App/releases) · [web](https://betteruis.greenybeany.dev)
+**[BetterUis-v0.3.8.apk](https://github.com/greenythebeany/BetterUis-App/releases/download/v0.3.8/BetterUis-v0.3.8.apk)** (pre-release) · [všetky verzie](https://github.com/greenythebeany/BetterUis-App/releases) · [web](https://betteruis.greenybeany.dev)
 
 ## Čo vie
 
