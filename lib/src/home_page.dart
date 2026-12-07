@@ -60,7 +60,6 @@ class _HomePageState extends State<HomePage> {
     settings: PullToRefreshSettings(color: kAccent),
     onRefresh: () => _web?.reload(),
   );
-  double _progress = 0;
   // status / navigation bar strips take the page's own background, the
   // loading line and the pull-to-refresh spinner its accent; both kept for
   // the next launch so the first load already has them
@@ -368,7 +367,6 @@ class _HomePageState extends State<HomePage> {
               shouldOverrideUrlLoading: _route,
               onDownloadStartRequest: (_, req) => _download(req),
               onProgressChanged: (_, p) {
-                setState(() => _progress = p / 100);
                 if (p == 100) _refresh.endRefreshing();
               },
               onLoadStop: (c, url) {
@@ -392,8 +390,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   // No app bar: the page runs up to a strip in the page's own background colour behind the status
-  // bar (wifi, battery, camera), with the load progress as a thin line on
-  // the page's top edge. Long-press the strip for the menu.
+  // bar (wifi, battery, camera). No load progress line: the page's own
+  // swipe and skeleton show it loading. Long-press the strip for the menu.
   Widget _page(Widget web) {
     final top = MediaQuery.paddingOf(context).top;
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -404,25 +402,7 @@ class _HomePageState extends State<HomePage> {
           onLongPressStart: (d) => _openMenu(d.globalPosition),
           child: SizedBox(height: top, width: double.infinity),
         ),
-        Expanded(
-          child: Stack(
-            children: [
-              Positioned.fill(child: web),
-              if (_progress < 1)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: LinearProgressIndicator(
-                    value: _progress,
-                    minHeight: 2,
-                    color: _accent,
-                    backgroundColor: Colors.transparent,
-                  ),
-                ),
-            ],
-          ),
-        ),
+        Expanded(child: web),
         SizedBox(height: bottom),
       ],
     );
