@@ -138,16 +138,22 @@ const _rememberLogin = r'''
 })();
 ''';
 
-const _cookieBarNo = r'''
+/// UIS's cookie bar, answered with the app's own question (cookie_sheet.dart):
+/// "CookieAllowed" or "CookieDisallowed" - declined, the bar wipes the page's
+/// localStorage on every page. Never shown.
+String _cookieBar(bool allowed) {
+  final value = allowed ? 'CookieAllowed' : 'CookieDisallowed';
+  return '''
 (function () {
-  if (!/(^|; )cookiebar=/.test(document.cookie)) {
-    document.cookie = 'cookiebar=CookieDisallowed; max-age=31536000; path=/; SameSite=Lax; Secure';
+  if (!/(^|; )cookiebar=$value(;|\$)/.test(document.cookie)) {
+    document.cookie = 'cookiebar=$value; max-age=31536000; path=/; SameSite=Lax; Secure';
   }
   var s = document.createElement('style');
   s.textContent = '#cookie-bar { display: none !important; }';
   document.documentElement.appendChild(s);
 })();
 ''';
+}
 
 /// JavaScript handler (home_page.dart) that recolours the status and
 /// navigation bar strips and the loading indicators: (body background,
@@ -243,7 +249,7 @@ const _barWatch = r'''
 })();
 ''';
 
-Future<UnmodifiableListView<UserScript>> buildUserScripts() async {
+Future<UnmodifiableListView<UserScript>> buildUserScripts({required bool cookiesAllowed}) async {
   final scripts = <UserScript>[];
 
   final shim = await rootBundle.loadString('assets/js/chrome_shim.js');
@@ -252,8 +258,8 @@ Future<UnmodifiableListView<UserScript>> buildUserScripts() async {
   scripts.add(_script('chrome_shim.js',
       'window.__betterUisAssets = $assets;\nwindow.__betterUisSeed = $seed;\n$shim'));
 
-  // UIS cookie bar: answer "no" (only essential cookies) once, never show it
-  scripts.add(_script('cookie bar', _cookieBarNo));
+  // UIS cookie bar: the answer from the app's own question, never shown
+  scripts.add(_script('cookie bar', _cookieBar(cookiesAllowed)));
   scripts.add(_script('remember login', _rememberLogin));
   scripts.add(_script('bar colour', _barWatch));
 

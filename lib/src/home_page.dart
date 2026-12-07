@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../main.dart' show kAccent;
 import 'about_page.dart';
+import 'cookie_sheet.dart';
 import 'injection.dart';
 import 'notifier.dart';
 import 'update_sheet.dart';
@@ -29,7 +30,8 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  late final Future<UnmodifiableListView<UserScript>> _scripts = buildUserScripts();
+  late final Future<UnmodifiableListView<UserScript>> _scripts =
+      _cookieConsent().then((allowed) => buildUserScripts(cookiesAllowed: allowed));
   late final Future<String> _start = _savedLang().then((l) => homeUrl(_lang = l));
   String _lang = 'sk';
   late final Future<(UnmodifiableListView<UserScript>, String)> _ready =
@@ -42,6 +44,35 @@ class _HomePageState extends State<HomePage> {
       if (v != null && kLangs.contains(v)) return v;
     } catch (_) {}
     return 'sk';
+  }
+
+  /// UIS asks about cookies: once, in the BetterUis look (cookie_sheet.dart),
+  /// before the first page loads; the answer is kept.
+  static const _cookiePref = 'cookies';
+
+  Future<bool> _cookieConsent() async {
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_cookiePref);
+      if (saved != null) return saved == 'all';
+    } catch (_) {}
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return false;
+    final allowed = await showModalBottomSheet<bool>(
+          context: context,
+          isScrollControlled: true,
+          isDismissible: false,
+          enableDrag: false,
+          backgroundColor: Colors.transparent,
+          barrierColor: Colors.black.withValues(alpha: .45),
+          builder: (_) => CookieSheet(accent: _accent, dark: _bar.computeLuminance() < 0.4),
+        ) ??
+        false;
+    try {
+      await prefs?.setString(_cookiePref, allowed ? 'all' : 'essential');
+    } catch (_) {}
+    return allowed;
   }
 
   void _rememberLang(WebUri? url) {
