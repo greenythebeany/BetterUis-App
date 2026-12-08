@@ -61,6 +61,30 @@ Future<String> _popupDocument() async {
   return html.replaceAll(RegExp(r'<script src="[^"]*"></script>\s*'), '');
 }
 
+/// The app keeps the page clear of the status and navigation bars itself
+/// (home_page.dart _page). mobile.js would add viewport-fit=cover, and newer
+/// Android WebViews then report the bars as safe-area insets too, so the
+/// page's header got the status bar's height twice. Add the viewport first,
+/// without viewport-fit=cover (mobile.js keeps an existing one).
+const _viewport = r'''
+(function () {
+  function add() {
+    if (document.querySelector('meta[name="viewport"]')) return;
+    var meta = document.createElement('meta');
+    meta.name = 'viewport';
+    meta.content = 'width=device-width, initial-scale=1';
+    document.head.prepend(meta);
+  }
+  if (document.head) return add();
+  var watch = new MutationObserver(function () {
+    if (!document.head) return;
+    watch.disconnect();
+    add();
+  });
+  watch.observe(document.documentElement || document, { childList: true, subtree: true });
+})();
+''';
+
 UserScript _script(String name, String source) => UserScript(
       groupName: 'betteruis',
       source: '// betteruis: $name\n$source',
@@ -264,6 +288,7 @@ Future<UnmodifiableListView<UserScript>> buildUserScripts({required bool cookies
   scripts.add(_script('cookie bar', _cookieBar(cookiesAllowed)));
   scripts.add(_script('remember login', _rememberLogin));
   scripts.add(_script('bar colour', _barWatch));
+  scripts.add(_script('viewport', _viewport));
 
   scripts.add(_script(
     'main css',

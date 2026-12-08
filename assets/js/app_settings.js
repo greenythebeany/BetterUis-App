@@ -21,6 +21,8 @@
     '#header > .left > .ba-app-settings.has-icon{border:0;background:none;width:40px;height:40px}' +
     '#header > .left > .ba-app-settings.has-icon img{width:36px;height:36px;border-radius:10px;display:block;' +
     'box-shadow:0 1px 3px rgba(0,0,0,.18)}' +
+    '#ba-pbar .ba-app-settings.has-icon img{width:30px;height:30px;border-radius:8px;display:block;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.18)}' +
     '.ba-app-sheet{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:flex-end;justify-content:center;' +
     'background:rgba(0,0,0,.45);opacity:0;transition:opacity .18s}' +
     '.ba-app-sheet.is-open{opacity:1}' +
@@ -116,12 +118,10 @@
     requestAnimationFrame(function () { if (sheet) sheet.classList.add('is-open'); });
   }
 
-  function addButton() {
-    var left = document.querySelector('#header > .left');
-    if (!left || left.querySelector('.ba-app-settings')) return !!left;
+  function makeButton(extra) {
     var button = document.createElement('button');
     button.type = 'button';
-    button.className = 'ba-app-settings';
+    button.className = 'ba-app-settings' + (extra ? ' ' + extra : '');
     button.setAttribute('aria-label', 'BetterUis');
     if (window.__betterUisIcon) {
       var img = document.createElement('img');
@@ -133,16 +133,29 @@
       button.innerHTML = GEAR;
     }
     button.addEventListener('click', function (e) { e.preventDefault(); open(); });
-    left.append(button);
-    return true;
+    return button;
+  }
+
+  // Desktop header (#header > .left) and the phone bar (#ba-pbar, phone.js),
+  // which replaces the header on a phone and is built later.
+  function addButtons() {
+    var left = document.querySelector('#header > .left');
+    if (left && !left.querySelector('.ba-app-settings')) left.append(makeButton());
+    var bar = document.getElementById('ba-pbar');
+    if (bar && !bar.querySelector('.ba-app-settings')) {
+      var before = bar.querySelector('.ba-pbar-search, .ba-pbar-menu');
+      bar.insertBefore(makeButton('ba-pbar-btn'), before);
+    }
+    return !!(bar && bar.querySelector('.ba-app-settings'));
   }
 
   function start() {
     var style = document.createElement('style');
     style.textContent = CSS;
     document.head.append(style);
-    if (addButton()) return;
-    var observer = new MutationObserver(function () { if (addButton()) observer.disconnect(); });
+    // the phone bar is rebuilt on some pages - keep watching for a while
+    addButtons();
+    var observer = new MutationObserver(addButtons);
     observer.observe(document.body, { childList: true, subtree: true });
     setTimeout(function () { observer.disconnect(); }, 8000);
   }
