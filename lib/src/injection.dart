@@ -75,6 +75,15 @@ const _viewport = r'''
     meta.content = 'width=device-width, initial-scale=1';
     document.head.prepend(meta);
   }
+  // and in case the WebView still reports the bars as safe-area insets:
+  // the phone bar, menu and skeleton never add the status bar's height here
+  var css = document.createElement('style');
+  css.textContent =
+    'html #ba-pbar{height:54px!important;padding-top:0!important}' +
+    'html .ba-drawer-top{padding-top:0!important}' +
+    'html #ba-skel.ba-skel-out,html:is(.ba-leaving,.ba-leaving-back,.ba-arrive-wait) #ba-skel{top:54px!important}' +
+    'html #betterais-mbar{padding-top:0!important}';
+  (document.head || document.documentElement).append(css);
   if (document.head) return add();
   var watch = new MutationObserver(function () {
     if (!document.head) return;

@@ -21,8 +21,7 @@
     '#header > .left > .ba-app-settings.has-icon{border:0;background:none;width:40px;height:40px}' +
     '#header > .left > .ba-app-settings.has-icon img{width:36px;height:36px;border-radius:10px;display:block;' +
     'box-shadow:0 1px 3px rgba(0,0,0,.18)}' +
-    '#ba-pbar .ba-app-settings.has-icon img{width:30px;height:30px;border-radius:8px;display:block;' +
-    'box-shadow:0 1px 3px rgba(0,0,0,.18)}' +
+    '.ba-pd-settings-row .ba-pd-logo{width:24px;height:24px;border-radius:6px;display:block}' +
     '.ba-app-sheet{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:flex-end;justify-content:center;' +
     'background:rgba(0,0,0,.45);opacity:0;transition:opacity .18s}' +
     '.ba-app-sheet.is-open{opacity:1}' +
@@ -136,28 +135,30 @@
     return button;
   }
 
-  // Desktop header (#header > .left) and the phone bar (#ba-pbar, phone.js),
-  // which replaces the header on a phone and is built later.
+  // Desktop header (#header > .left). On a phone the header is hidden and
+  // the side panel's "BetterUis" row (phone.js settingsRow) clicks this
+  // button; that row gets the BetterUis icon instead of the gear.
   function addButtons() {
     var left = document.querySelector('#header > .left');
     if (left && !left.querySelector('.ba-app-settings')) left.append(makeButton());
-    var bar = document.getElementById('ba-pbar');
-    if (bar && !bar.querySelector('.ba-app-settings')) {
-      var before = bar.querySelector('.ba-pbar-search, .ba-pbar-menu');
-      bar.insertBefore(makeButton('ba-pbar-btn'), before);
+    var mark = document.querySelector('.ba-pd-settings-row .ba-pd-icon');
+    if (mark && window.__betterUisIcon && !mark.querySelector('img')) {
+      var img = document.createElement('img');
+      img.className = 'ba-pd-logo';
+      img.src = window.__betterUisIcon;
+      img.alt = '';
+      mark.textContent = '';
+      mark.append(img);
     }
-    return !!(bar && bar.querySelector('.ba-app-settings'));
   }
 
   function start() {
     var style = document.createElement('style');
     style.textContent = CSS;
     document.head.append(style);
-    // the phone bar is rebuilt on some pages - keep watching for a while
+    // the side panel is built when it's first opened - keep watching
     addButtons();
-    var observer = new MutationObserver(addButtons);
-    observer.observe(document.body, { childList: true, subtree: true });
-    setTimeout(function () { observer.disconnect(); }, 8000);
+    new MutationObserver(addButtons).observe(document.body, { childList: true, subtree: true });
   }
 
   window.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
