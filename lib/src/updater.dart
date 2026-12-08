@@ -8,7 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// app opens the release page, whose APK installs over this one (same
 /// signing key); nothing is downloaded or installed on its own.
 
-const kAppVersion = '0.3.8';
+// keep equal to pubspec.yaml's version (CI checks it)
+const kAppVersion = '0.4.2';
 const kUpdateCheckPref = 'updateCheck';
 const _releases = 'https://api.github.com/repos/greenythebeany/BetterUis-App/releases?per_page=5';
 const _lastCheck = 'update.lastCheck';

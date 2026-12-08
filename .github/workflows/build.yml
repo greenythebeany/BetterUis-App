@@ -27,6 +27,12 @@ jobs:
           ref: ${{ inputs.extension_ref || 'main' }}
           path: _extension
 
+      - name: App version in updater.dart matches pubspec.yaml
+        run: |
+          pub=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)
+          dart=$(sed -n "s/^const kAppVersion = '\(.*\)';/\1/p" lib/src/updater.dart)
+          [ "$pub" = "$dart" ] || { echo "::error::pubspec.yaml $pub but kAppVersion $dart (lib/src/updater.dart)"; exit 1; }
+
       - name: Copy extension files into assets/ext
         run: bash tool/sync_extension.sh _extension
 
