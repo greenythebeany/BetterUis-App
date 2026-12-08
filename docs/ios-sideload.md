@@ -10,14 +10,33 @@ BetterUis zatiaľ nie je v App Store. Na iPhone si ho nainštaluješ zo súboru 
 
 ## Možnosť A: Sideloadly (najjednoduchšie, Windows aj Mac)
 
-1. **Windows:** nainštaluj **iTunes** a **iCloud** z webu Apple (verzie „mimo Microsoft Store“). Sideloadly ich potrebuje na spojenie s iPhonom.
-2. Stiahni Sideloadly z oficiálnej stránky **sideloadly.io** a nainštaluj ho.
-3. Pripoj iPhone káblom. Na iPhone potvrď **Dôverovať tomuto počítaču**.
+**Čo potrebuješ**
+- Počítač s Windows 10/11 (funguje aj Windows 7 SP1 s doplnkami) alebo Mac s macOS 10.12 a novším
+- iPhone alebo iPad a USB kábel
+- Apple ID (bezplatné stačí)
+- **Iba Windows:** iTunes a iCloud vo **webovej** verzii od Apple. Verzie z Microsoft Store Sideloadly nevidí, ak ich máš, najprv ich odinštaluj.
+  - iTunes 64-bit: https://www.apple.com/itunes/download/win64
+  - iTunes 32-bit: https://www.apple.com/itunes/download/win32
+  - iCloud (odkaz, ktorý uvádza Sideloadly): https://updates.cdn-apple.com/2020/windows/001-39935-20200911-1A70AA56-F448-11EA-8CC0-99D41950005E/iCloudSetup.exe
+  - Pri inštalácii cez Wi-Fi namiesto kábla môže Windows potrebovať aj službu Bonjour od Apple.
+
+**Sideloadly** (iba z oficiálnej stránky https://sideloadly.io):
+- Windows 64-bit: https://sideloadly.io/SideloadlySetup64.exe
+- Windows 32-bit: https://sideloadly.io/SideloadlySetup32.exe
+- macOS: https://sideloadly.io/SideloadlySetup.dmg
+- Pomoc pri chybách: https://sideloadly.io/faq
+
+**Postup**
+1. **Windows:** nainštaluj iTunes a iCloud z odkazov vyššie a reštartuj počítač.
+2. Nainštaluj Sideloadly.
+3. Pripoj iPhone káblom, odomkni ho a potvrď **Dôverovať tomuto počítaču**.
 4. Spusti Sideloadly a pretiahni do neho súbor `.ipa`.
 5. Zadaj Apple ID a klikni **Start**. Ak sa pýta na heslo alebo dvojfaktorový kód, zadaj ich.
 6. Na iPhone otvor **Nastavenia → Všeobecné → Správa VPN a zariadení**, vyber svoje Apple ID a daj **Dôverovať**.
 7. **iOS 16 a novší:** zapni **Nastavenia → Súkromie a bezpečnosť → Režim pre vývojárov**. iPhone sa reštartuje, potom potvrď **Zapnúť**.
 8. Otvor BetterUis.
+
+Ak Sideloadly iPhone nevidí: preinštaluj webovú verziu iTunes a iCloud, reštartuj počítač, iPhone nechaj odomknutý a znova potvrď **Dôverovať**.
 
 **Po 7 dňoch:** pripoj iPhone a v Sideloadly zopakuj krok 4 a 5 s rovnakým súborom. Novú verziu nainštaluješ rovnako, len s novým `.ipa`.
 
