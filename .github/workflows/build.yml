@@ -61,7 +61,10 @@ jobs:
           ! grep -n "proguard-android.txt" $f
 
       - name: Launcher icon (adaptive, with monochrome layer)
-        run: dart run flutter_launcher_icons
+        # this job has no ios/ folder: icons and splash for Android only
+        run: |
+          sed -i '/^flutter_launcher_icons:/,/^$/ s/^  ios: true/  ios: false/; /^flutter_native_splash:/,/^$/ s/^  ios: true/  ios: false/' pubspec.yaml
+          dart run flutter_launcher_icons
 
       - name: Native splash (brand maroon until the first frame)
         run: dart run flutter_native_splash:create
