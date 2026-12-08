@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,8 +7,9 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../main.dart' show kAccent;
+import '../main.dart' show kAccent, kBrand;
 import 'about_page.dart';
+import 'loading_screen.dart';
 import 'cookie_sheet.dart';
 import 'injection.dart';
 import 'notifier.dart';
@@ -120,6 +122,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _startNotifier() async {
+    // iOS runs no 30-minute background checks for an app like this one;
+    // notifications are Android only for now
+    if (Platform.isIOS) return;
     try {
       final launched = await initNotifier(_openPayload);
       if (launched != null) _openPayload(launched);
@@ -134,6 +139,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _offerUpdate() async {
+    // updates come as an APK from GitHub: Android only
+    if (Platform.isIOS) return;
     final r = await updateForBanner();
     if (r == null || !mounted) return;
     final open = await showModalBottomSheet<bool>(
@@ -161,6 +168,8 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _startNotifier();
     Future.delayed(const Duration(seconds: 3), _offerUpdate);
+    // a slow or unreachable UIS must not leave the loading screen up for good
+    Future.delayed(const Duration(seconds: 20), _pageShown);
     SharedPreferences.getInstance().then((prefs) {
       final bar = prefs.getInt(_barPref);
       final accent = prefs.getInt(_accentPref);
@@ -193,8 +202,27 @@ class _HomePageState extends State<HomePage> {
     if (accent != null) _setAccent(accent);
   }
 
+  /// Until the first page has painted, a loading screen covers the WebView
+  /// (black until then) and the bar strips (loading_screen.dart).
+  bool _loaded = false;
+
+  void _pageShown() {
+    if (_loaded || !mounted) return;
+    // one more frame, so the page is on screen under the fade
+    Future.delayed(const Duration(milliseconds: 180), () {
+      if (_loaded || !mounted) return;
+      setState(() => _loaded = true);
+      _barStyle(_bar);
+    });
+  }
+
   void _setBar(Color color) {
     if (!mounted || color == _bar) return;
+    if (_loaded) _barStyle(color);
+    setState(() => _bar = color);
+  }
+
+  void _barStyle(Color color) {
     final dark = color.computeLuminance() < 0.4;
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -204,7 +232,6 @@ class _HomePageState extends State<HomePage> {
       statusBarBrightness: dark ? Brightness.dark : Brightness.light,
       systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
     ));
-    setState(() => _bar = color);
   }
 
   void _setAccent(Color color) {
@@ -234,6 +261,12 @@ class _HomePageState extends State<HomePage> {
     final url = req.url;
     if (!_isUis(url)) {
       launchUrl(url, mode: LaunchMode.externalApplication);
+      return;
+    }
+    // iOS: no download channel (MainActivity.kt); WKWebView shows PDFs and
+    // images itself, with the page's cookies, and offers Share from there
+    if (Platform.isIOS) {
+      _web?.loadUrl(urlRequest: URLRequest(url: url));
       return;
     }
     String? name;
@@ -360,16 +393,15 @@ class _HomePageState extends State<HomePage> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        backgroundColor: _bar,
-        body: _page(FutureBuilder<(UnmodifiableListView<UserScript>, String)>(
+        backgroundColor: _loaded ? _bar : kBrand,
+        body: Stack(children: [
+          Positioned.fill(child: _page(FutureBuilder<(UnmodifiableListView<UserScript>, String)>(
           future: _ready,
           builder: (context, snap) {
             if (snap.hasError) {
               return Center(child: Text('Chyba pri načítaní štýlov: ${snap.error}'));
             }
-            if (!snap.hasData) {
-              return const Center(child: CircularProgressIndicator(color: kAccent));
-            }
+            if (!snap.hasData) return const SizedBox.expand();
             return InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(snap.data!.$2)),
               initialUserScripts: snap.data!.$1,
@@ -400,6 +432,7 @@ class _HomePageState extends State<HomePage> {
               onProgressChanged: (_, p) {
                 if (p == 100) _refresh.endRefreshing();
               },
+              onPageCommitVisible: (_, __) => _pageShown(),
               onLoadStop: (c, url) {
                 final pending = _pending;
                 if (pending != null) {
@@ -408,14 +441,30 @@ class _HomePageState extends State<HomePage> {
                 }
                 _rememberLang(url);
                 _refresh.endRefreshing();
+                _pageShown();
                 c.evaluateJavascript(source: 'window.__betterUisBars && window.__betterUisBars()');
               },
               onReceivedError: (_, req, __) {
-                if (req.isForMainFrame ?? true) _refresh.endRefreshing();
+                if (req.isForMainFrame ?? true) {
+                  _refresh.endRefreshing();
+                  _pageShown();
+                }
               },
             );
           },
-        )),
+        ))),
+          Positioned.fill(
+            child: IgnorePointer(
+              ignoring: _loaded,
+              child: AnimatedOpacity(
+                opacity: _loaded ? 0 : 1,
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOut,
+                child: const LoadingScreen(),
+              ),
+            ),
+          ),
+        ]),
       ),
     );
   }
