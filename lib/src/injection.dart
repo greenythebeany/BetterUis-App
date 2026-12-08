@@ -13,6 +13,8 @@ const _origin = 'https://is.stuba.sk';
 
 const _mainCss = ['style.css', 'themes.css', 'nothing.css'];
 const _mainJs = [
+  'hosts.js',
+  'logos.js',
   'layout.js',
   'dom.js',
   'content.js',
@@ -50,7 +52,7 @@ Future<String> _popupDocument() async {
   final themes = await _text('themes.css');
   final at = html.indexOf('<style>');
   if (at >= 0) html = html.replaceRange(at, at + 7, '<style>\n$themes\n');
-  for (final f in ['dom.js', 'i18n.js', 'popup.js']) {
+  for (final f in ['hosts.js', 'dom.js', 'i18n.js', 'popup.js']) {
     final js = (await _text(f)).replaceAll('</script', r'<\/script');
     final tag = '<script src="$f"></script>';
     final i = html.indexOf(tag);
@@ -279,8 +281,10 @@ Future<UnmodifiableListView<UserScript>> buildUserScripts({required bool cookies
   final popup = jsonEncode(await _popupDocument());
   final version = jsonEncode(await extensionVersion());
   final settings = await rootBundle.loadString('assets/js/app_settings.js');
+  final icon = jsonEncode(await _iconUrl());
   scripts.add(_script('app_settings.js',
-      'window.__betterUisPopup = $popup;\nwindow.__betterUisVersion = $version;\n$settings'));
+      'window.__betterUisPopup = $popup;\nwindow.__betterUisVersion = $version;\n'
+      'window.__betterUisIcon = $icon;\n$settings'));
 
   for (final (paths, files) in _idle) {
     for (final f in files) {
@@ -289,6 +293,17 @@ Future<UnmodifiableListView<UserScript>> buildUserScripts({required bool cookies
   }
 
   return UnmodifiableListView(scripts);
+}
+
+/// The extension's toolbar icon (icons/icon128.png) as a data: URL, for the
+/// settings button in the page header.
+Future<String?> _iconUrl() async {
+  try {
+    final bytes = await rootBundle.load('$_ext/icon128.png');
+    return 'data:image/png;base64,${base64Encode(bytes.buffer.asUint8List())}';
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<String> extensionVersion() async {

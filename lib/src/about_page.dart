@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -113,6 +115,8 @@ class _TogglesState extends State<_Toggles> {
 
   @override
   Widget build(BuildContext context) {
+    // notifications and APK updates are Android only (home_page.dart)
+    if (Platform.isIOS) return const SizedBox.shrink();
     return Column(
       children: [
         SwitchListTile(

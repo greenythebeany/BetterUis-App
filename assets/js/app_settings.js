@@ -18,6 +18,9 @@
     'border:1px solid var(--line,rgba(0,0,0,.12));border-radius:var(--radius-sm,10px);background:var(--surface,#fff);' +
     'color:var(--ink,#1b1b1f);padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}' +
     '#header > .left > .ba-app-settings:active{transform:scale(.94)}' +
+    '#header > .left > .ba-app-settings.has-icon{border:0;background:none;width:40px;height:40px}' +
+    '#header > .left > .ba-app-settings.has-icon img{width:36px;height:36px;border-radius:10px;display:block;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.18)}' +
     '.ba-app-sheet{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:flex-end;justify-content:center;' +
     'background:rgba(0,0,0,.45);opacity:0;transition:opacity .18s}' +
     '.ba-app-sheet.is-open{opacity:1}' +
@@ -120,7 +123,15 @@
     button.type = 'button';
     button.className = 'ba-app-settings';
     button.setAttribute('aria-label', 'BetterUis');
-    button.innerHTML = GEAR;
+    if (window.__betterUisIcon) {
+      var img = document.createElement('img');
+      img.src = window.__betterUisIcon;
+      img.alt = '';
+      button.classList.add('has-icon');
+      button.append(img);
+    } else {
+      button.innerHTML = GEAR;
+    }
     button.addEventListener('click', function (e) { e.preventDefault(); open(); });
     left.append(button);
     return true;
