@@ -19,6 +19,7 @@ const _mainJs = [
   'dom.js',
   'content.js',
   'loader.js',
+  'avatars.js',
   'icons.js',
   'mobile.js',
   'i18n.js',
