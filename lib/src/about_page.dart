@@ -5,6 +5,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'check_log_page.dart';
 import 'injection.dart';
 import 'notifier.dart';
 import 'updater.dart';
@@ -123,13 +124,22 @@ class _TogglesState extends State<_Toggles> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Upozornenia'),
           subtitle: const Text(
-              'Nová pošta, nové dokumenty a zmeny v Zápisníku. Aplikácia ich kontroluje '
-              'približne každých 30 minút, kým si prihlásený.'),
+              'Nová pošta a nové dokumenty každých 5 minút, zmeny v Zápisníku každých '
+              '15 minút, kým si prihlásený.'),
           value: _notify,
           onChanged: (v) {
             setState(() => _notify = v);
             setNotifications(v);
           },
+        ),
+        if (_notify) const _Reliability(),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.history),
+          title: const Text('Denník kontrol'),
+          subtitle: const Text('Kedy appka naposledy kontrolovala UIS a čo našla.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CheckLogPage())),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -144,4 +154,82 @@ class _TogglesState extends State<_Toggles> {
       ],
     );
   }
+}
+
+/// The two system settings the 5-minute check needs to come on time
+/// (notifier.dart reliability()); read again whenever the app comes back
+/// from the settings screen.
+class _Reliability extends StatefulWidget {
+  const _Reliability();
+
+  @override
+  State<_Reliability> createState() => _ReliabilityState();
+}
+
+class _ReliabilityState extends State<_Reliability> with WidgetsBindingObserver {
+  Reliability? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  Future<void> _load() async {
+    final s = await reliability();
+    if (mounted) setState(() => _status = s);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _status;
+    if (s == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final ok = s.exactAlarms && s.batteryUnrestricted;
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      elevation: 0,
+      color: ok ? scheme.surfaceContainerHighest : scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Spoľahlivé upozornenia', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(
+              ok
+                  ? 'Všetko povolené: kontrola beží každých 5 minút aj pri zamknutom telefóne.'
+                  : 'Bez týchto povolení Android kontrolu odkladá, niekedy aj o hodiny.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            _row('Batéria: Bez obmedzení', s.batteryUnrestricted, openBatterySettings),
+            _row('Budíky a pripomienky', s.exactAlarms, openExactAlarmSettings),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String label, bool granted, Future<void> Function() open) => Row(
+        children: [
+          Icon(granted ? Icons.check_circle : Icons.error_outline, size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label)),
+          if (!granted) TextButton(onPressed: open, child: const Text('Povoliť')),
+          if (granted) const SizedBox(height: 48),
+        ],
+      );
 }

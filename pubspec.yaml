@@ -1,7 +1,7 @@
 name: betteruis
 description: "BetterUis - neoficiálna aplikácia (Android, iOS) pre is.stuba.sk s dizajnom rozšírenia BetterUis."
 publish_to: 'none'
-version: 0.4.2+23
+version: 0.5.0+24
 
 environment:
   sdk: ^3.5.0

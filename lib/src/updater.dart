@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// signing key); nothing is downloaded or installed on its own.
 
 // keep equal to pubspec.yaml's version (CI checks it)
-const kAppVersion = '0.4.2';
+const kAppVersion = '0.5.0';
 const kUpdateCheckPref = 'updateCheck';
 const _releases = 'https://api.github.com/repos/greenythebeany/BetterUis-App/releases?per_page=5';
 const _lastCheck = 'update.lastCheck';

@@ -1,8 +1,11 @@
 package sk.greenybeany.betteruis
 
 import android.app.DownloadManager
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import io.flutter.embedding.android.FlutterActivity
@@ -15,6 +18,35 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // the 5-minute UIS check (CheckScheduler.kt, notifier.dart)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "betteruis/check")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "schedule" -> CheckScheduler.schedule(this)
+                    "cancel" -> CheckScheduler.cancel(this)
+                    "runNow" -> CheckScheduler.start(this, "ručne")
+                    "status" -> {
+                        result.success(mapOf(
+                            "exact" to CheckScheduler.canExact(this),
+                            "battery" to CheckScheduler.batteryUnrestricted(this),
+                        ))
+                        return@setMethodCallHandler
+                    }
+                    "requestExact" -> if (Build.VERSION.SDK_INT >= 31) {
+                        openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
+                    }
+                    "requestBattery" -> if (Build.VERSION.SDK_INT >= 23) {
+                        if (!openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true)) {
+                            openSettings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, false)
+                        }
+                    }
+                    else -> {
+                        result.notImplemented()
+                        return@setMethodCallHandler
+                    }
+                }
+                result.success(null)
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "betteruis/download")
             .setMethodCallHandler { call, result ->
                 if (call.method != "enqueue") {
@@ -44,5 +76,15 @@ class MainActivity : FlutterActivity() {
                     result.error("download", e.message, null)
                 }
             }
+    }
+
+    /// A system settings screen, with this app's package when it takes one.
+    private fun openSettings(action: String, withPackage: Boolean): Boolean = try {
+        val intent = Intent(action)
+        if (withPackage) intent.data = Uri.parse("package:$packageName")
+        startActivity(intent)
+        true
+    } catch (e: Exception) {
+        false
     }
 }

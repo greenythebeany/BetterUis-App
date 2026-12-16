@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show DartPluginRegistrant;
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -10,8 +12,10 @@ import 'package:workmanager/workmanager.dart';
 
 import 'updater.dart';
 
-/// Notifications without a server: every ~30 minutes Android's WorkManager
-/// wakes the app in the background, it loads the UIS pages with the
+/// Notifications without a server: every 5 minutes an Android alarm
+/// (CheckScheduler.kt) starts a short background service (CheckService.kt)
+/// that runs [checkEntrypoint]; WorkManager every ~30 minutes is the
+/// fallback when the alarm doesn't come. The check loads the UIS pages with the
 /// WebView's own sign-in cookies (the 30-day "secure device" login) and
 /// compares them with the last run: new messages in Pošta, new documents,
 /// changed evaluation sheets in the Zápisník. Nothing leaves the phone
@@ -31,6 +35,17 @@ const _task = 'uis-check';
 const _seenMail = 'notify.mail';
 const _seenDocs = 'notify.docs';
 const _sheets = 'notify.sheets';
+const _sheetsAt = 'notify.sheetsAt';
+const _logKey = 'notify.log';
+const _lockKey = 'notify.lock';
+const _nativeKey = 'notify.native';
+
+/// The Zápisník costs one request per subject: every 15 minutes, the rest
+/// on every 5-minute run.
+const kSheetsEvery = Duration(minutes: 15);
+
+/// betteruis/check (MainActivity.kt, CheckService.kt).
+const _native = MethodChannel('betteruis/check');
 
 final _plugin = FlutterLocalNotificationsPlugin();
 
@@ -46,18 +61,132 @@ void notifierDispatcher() {
   Workmanager().executeTask((task, _) async {
     WidgetsFlutterBinding.ensureInitialized();
     DartPluginRegistrant.ensureInitialized();
-    try {
-      await _plugin.initialize(settings: _initSettings);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
-      if (prefs.getBool(kNotifyPref) ?? true) await _checkUis(prefs);
-      await backgroundUpdateCheck(prefs, showUpdate);
-    } catch (_) {
-      // best effort: the next run tries again
-    }
+    await _run('WorkManager');
     return true;
   });
 }
+
+/// Run by CheckService.kt in its own engine; args[0] says who started it.
+@pragma('vm:entry-point')
+Future<void> checkEntrypoint(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  try {
+    await _run(args.isEmpty ? 'budík' : args.first);
+  } finally {
+    try {
+      await _native.invokeMethod('done');
+    } catch (_) {}
+  }
+}
+
+/// One check, logged. A lock keeps the alarm and WorkManager from checking
+/// (and notifying) at the same time.
+Future<void> _run(String source) async {
+  final start = DateTime.now();
+  SharedPreferences prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+  } catch (_) {
+    return;
+  }
+  final lock = prefs.getInt(_lockKey) ?? 0;
+  if (start.millisecondsSinceEpoch - lock < const Duration(minutes: 2).inMilliseconds) {
+    await _log(prefs, source, start, 'preskočené: beží iná kontrola');
+    return;
+  }
+  await prefs.setInt(_lockKey, start.millisecondsSinceEpoch);
+  String result;
+  try {
+    await _plugin.initialize(settings: _initSettings);
+    result = (prefs.getBool(kNotifyPref) ?? true) ? await _checkUis(prefs) : 'upozornenia vypnuté';
+    await backgroundUpdateCheck(prefs, showUpdate);
+  } catch (e) {
+    result = 'chyba: $e';
+  } finally {
+    await prefs.remove(_lockKey);
+  }
+  await _log(prefs, source, start, result);
+}
+
+// ---- log ---------------------------------------------------------------------
+
+class CheckLogEntry {
+  CheckLogEntry(this.time, this.source, this.ms, this.result);
+  final DateTime time;
+  final String source;
+  final int ms;
+  final String result;
+
+  @override
+  String toString() {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final t = time;
+    return '${two(t.day)}.${two(t.month)}. ${two(t.hour)}:${two(t.minute)}:${two(t.second)}'
+        ' · $source${ms > 0 ? ' · ${(ms / 1000).toStringAsFixed(1)} s' : ''} · $result';
+  }
+}
+
+Future<void> _log(SharedPreferences prefs, String source, DateTime start, String result) async {
+  final list = prefs.getStringList(_logKey) ?? [];
+  // CheckScheduler.kt leaves "millis|message" when it couldn't start a check
+  final native = prefs.getString(_nativeKey);
+  if (native != null) {
+    final i = native.indexOf('|');
+    list.insert(0, jsonEncode({'t': int.tryParse(native.substring(0, i < 0 ? 0 : i)) ?? 0, 's': 'systém', 'ms': 0,
+        'r': native.substring(i + 1)}));
+    await prefs.remove(_nativeKey);
+  }
+  list.insert(0, jsonEncode({'t': start.millisecondsSinceEpoch, 's': source,
+      'ms': DateTime.now().difference(start).inMilliseconds, 'r': result}));
+  await prefs.setStringList(_logKey, list.take(100).toList());
+}
+
+/// Newest first.
+Future<List<CheckLogEntry>> checkLog() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  final out = <CheckLogEntry>[];
+  for (final line in prefs.getStringList(_logKey) ?? const <String>[]) {
+    try {
+      final m = jsonDecode(line) as Map;
+      out.add(CheckLogEntry(DateTime.fromMillisecondsSinceEpoch(m['t'] as int), '${m['s']}', m['ms'] as int, '${m['r']}'));
+    } catch (_) {}
+  }
+  return out;
+}
+
+// ---- the alarm (Android) -------------------------------------------------------
+
+/// What the 5-minute alarm needs to come on time: exact alarms (Android 12+
+/// asks) and no battery optimisation (without it Doze holds the network).
+class Reliability {
+  Reliability(this.exactAlarms, this.batteryUnrestricted);
+  final bool exactAlarms;
+  final bool batteryUnrestricted;
+}
+
+Future<Reliability> reliability() async {
+  try {
+    final m = await _native.invokeMapMethod<String, bool>('status') ?? const {};
+    return Reliability(m['exact'] ?? false, m['battery'] ?? false);
+  } catch (_) {
+    return Reliability(false, false);
+  }
+}
+
+Future<void> _call(String method) async {
+  try {
+    await _native.invokeMethod(method);
+  } catch (_) {}
+}
+
+Future<void> openExactAlarmSettings() => _call('requestExact');
+Future<void> openBatterySettings() => _call('requestBattery');
+
+/// Starts a check right away (the log shows it as "ručne").
+Future<void> runCheckNow() => _call('runNow');
 
 const _initSettings = InitializationSettings(
   android: AndroidInitializationSettings('ic_notification'),
@@ -81,6 +210,8 @@ Future<String?> initNotifier(void Function(String payload) onTap) async {
     constraints: Constraints(networkType: NetworkType.connected),
     existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
   );
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool(kNotifyPref) ?? true) await _call('schedule');
   final launch = await _plugin.getNotificationAppLaunchDetails();
   return launch?.didNotificationLaunchApp == true ? launch!.notificationResponse?.payload : null;
 }
@@ -95,6 +226,7 @@ Future<bool> requestNotificationPermission() async =>
 Future<void> setNotifications(bool on) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.setBool(kNotifyPref, on);
+  await _call(on ? 'schedule' : 'cancel');
   if (on) await requestNotificationPermission();
 }
 
@@ -121,19 +253,24 @@ Future<void> _show(String channel, int kind, int id, String title, String body, 
 
 // ---- the check ---------------------------------------------------------------
 
-Future<void> _checkUis(SharedPreferences prefs) async {
+/// One line for the log: what each part found, or why it couldn't look.
+Future<String> _checkUis(SharedPreferences prefs) async {
   final lang = prefs.getString('lang') ?? 'sk';
+  final parts = <String>[];
   final mail = await _get('/auth/posta/slozka.pl?lang=$lang');
-  if (mail == null) return; // offline or signed out
-  await _diffRows(prefs, _seenMail, _mailRows(mail), (row) {
+  if (mail == null) return _fail ?? 'chyba'; // offline or signed out
+  final newMail = await _diffRows(prefs, _seenMail, _mailRows(mail), (row) {
     final who = row.cells.length > 3 ? row.cells[3] : '';
     return _show('mail', 1, row.id, who.isEmpty ? 'Nová správa' : who,
         row.title, '/auth/posta/email.pl?eid=${row.id};lang=$lang');
   }, (n) => _show('mail', 1, 0, 'Pošta', '$n nových správ', '/auth/posta/slozka.pl?lang=$lang'));
+  parts.add('Pošta $newMail');
 
   final docs = await _get('/auth/dok_server/nove_dok.pl?lang=$lang');
-  if (docs != null) {
-    await _diffRows(prefs, _seenDocs, _docRows(docs), (row) {
+  if (docs == null) {
+    parts.add('Dokumenty: ${_fail ?? 'chyba'}');
+  } else {
+    final newDocs = await _diffRows(prefs, _seenDocs, _docRows(docs), (row) {
       final folder = row.cells.length > 1 ? row.cells[1] : '';
       final who = row.cells.length > 4 ? row.cells[4] : '';
       return _show('docs', 2, row.id, row.title,
@@ -141,9 +278,17 @@ Future<void> _checkUis(SharedPreferences prefs) async {
           '/auth/dok_server/nove_dok.pl?lang=$lang');
     }, (n) => _show('docs', 2, 0, 'Dokumenty', '$n nových dokumentov',
         '/auth/dok_server/nove_dok.pl?lang=$lang'));
+    parts.add('Dokumenty $newDocs');
   }
 
-  await _checkSheets(prefs, lang);
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final due = (prefs.getInt(_sheetsAt) ?? 0) + kSheetsEvery.inMilliseconds - const Duration(minutes: 1).inMilliseconds;
+  if (now >= due) {
+    await prefs.setInt(_sheetsAt, now);
+    final changed = await _checkSheets(prefs, lang);
+    parts.add(changed == null ? 'Zápisník: ${_fail ?? 'chyba'}' : 'Zápisník $changed');
+  }
+  return parts.join(' · ');
 }
 
 class _Row {
@@ -158,15 +303,17 @@ class _Row {
 /// page is read, so an older row that moves up onto it (the ones above it
 /// were read or downloaded) isn't new: UIS numbers messages and documents
 /// in order, and a new one has a higher id than any seen before.
-Future<void> _diffRows(SharedPreferences prefs, String key, List<_Row> rows,
+Future<int> _diffRows(SharedPreferences prefs, String key, List<_Row> rows,
     Future<void> Function(_Row) one, Future<void> Function(int) many) async {
-  if (rows.isEmpty) return;
+  if (rows.isEmpty) return 0;
+  var count = 0;
   final seen = prefs.getStringList(key);
   final ids = rows.map((r) => '${r.id}').toList();
   if (seen != null) {
     final known = seen.toSet();
     final newest = seen.map(int.tryParse).whereType<int>().fold(0, (a, b) => a > b ? a : b);
     final fresh = rows.where((r) => !known.contains('${r.id}') && r.id > newest).toList();
+    count = fresh.length;
     if (fresh.length > 3) {
       await many(fresh.length);
     } else {
@@ -179,6 +326,7 @@ Future<void> _diffRows(SharedPreferences prefs, String key, List<_Row> rows,
   // the first page and comes back doesn't count as new
   final keep = {...ids, ...?seen}.take(400).toList();
   await prefs.setStringList(key, keep);
+  return count;
 }
 
 List<_Row> _mailRows(String html) {
@@ -206,9 +354,11 @@ List<_Row> _docRows(String html) {
 /// Zápisník: each subject's evaluation sheets (list.pl … prubezne=1). A
 /// changed sheet - new points, a new column, a published grade - gives one
 /// notification per subject.
-Future<void> _checkSheets(SharedPreferences prefs, String lang) async {
+/// Changed subjects, or null when the list couldn't be loaded.
+Future<int?> _checkSheets(SharedPreferences prefs, String lang) async {
   final list = await _get('/auth/student/list.pl?lang=$lang');
-  if (list == null) return;
+  if (list == null) return null;
+  var count = 0;
   final names = <String, String>{
     for (final m in RegExp(r'syllabus\.pl\?predmet=(\d+)[^"]*"[^>]*>(.*?)</a>', dotAll: true).allMatches(list))
       m.group(1)!: _text(m.group(2)!),
@@ -217,7 +367,7 @@ Future<void> _checkSheets(SharedPreferences prefs, String lang) async {
     for (final m in RegExp(r'href="([^"]*list\.pl\?[^"]*predmet=(\d+);prubezne=1[^"]*)"').allMatches(list))
       m.group(2)!: _decode(m.group(1)!),
   };
-  if (sheets.isEmpty) return;
+  if (sheets.isEmpty) return 0;
   final before = _readMap(prefs.getString(_sheets));
   final after = <String, String>{};
   for (final entry in sheets.entries) {
@@ -230,12 +380,14 @@ Future<void> _checkSheets(SharedPreferences prefs, String lang) async {
     after[entry.key] = hash;
     final old = before[entry.key];
     if (old != null && old != hash) {
+      count++;
       final name = names[entry.key] ?? 'Predmet';
       await _show('grades', 3, int.parse(entry.key), 'Zápisník: $name',
           'Zmena v hodnotení predmetu', entry.value.startsWith('/') ? entry.value : '/auth/student/${entry.value}');
     }
   }
   await prefs.setString(_sheets, jsonEncode(after));
+  return count;
 }
 
 Map<String, String> _readMap(String? json) {
@@ -248,40 +400,76 @@ Map<String, String> _readMap(String? json) {
 
 // ---- UIS requests ------------------------------------------------------------
 
+/// Why the last [_get] returned null, for the log.
+String? _fail;
+
+/// GET links in UIS that change something (open a message = mark it read,
+/// e-mail settings, delete): never requested by the check.
+final _unsafe = RegExp(r'email\.pl|email_on=|menu_akce=|nastaveni', caseSensitive: false);
+
 /// A signed-in UIS page, or null when offline or signed out. Redirects are
 /// followed by hand so every Set-Cookie on the way reaches the WebView's
 /// cookie store, the way a browser would keep them.
 Future<String?> _get(String path) async {
   var uri = Uri.parse('https://$kHost$path');
+  _fail = null;
   final client = HttpClient()
     ..userAgent = kChromeUserAgent
     ..connectionTimeout = const Duration(seconds: 20);
   try {
     for (var hop = 0; hop < 5; hop++) {
-      if (uri.host != kHost || uri.scheme != 'https') return null;
+      if (uri.host != kHost || uri.scheme != 'https') {
+        _fail = 'presmerovanie mimo UIS';
+        return null;
+      }
+      if (_unsafe.hasMatch(uri.toString())) {
+        _fail = 'zablokovaná adresa';
+        return null;
+      }
       final req = await client.getUrl(uri);
       req.followRedirects = false;
       final cookies = await _cookieHeader(uri);
-      if (cookies.isEmpty) return null;
+      if (cookies.isEmpty) {
+        _fail = 'neprihlásené';
+        return null;
+      }
       req.headers.set(HttpHeaders.cookieHeader, cookies);
       final res = await req.close().timeout(const Duration(seconds: 40));
       await _keepCookies(res);
       if (res.isRedirect) {
         final to = res.headers.value(HttpHeaders.locationHeader);
         await res.drain<void>();
-        if (to == null) return null;
+        if (to == null) {
+          _fail = 'presmerovanie bez adresy';
+          return null;
+        }
         uri = uri.resolve(to);
         continue;
       }
       if (res.statusCode != 200) {
         await res.drain<void>();
+        _fail = 'HTTP ${res.statusCode}';
         return null;
       }
       final body = await res.transform(const Utf8Decoder(allowMalformed: true)).join();
-      if (uri.path.startsWith('/system/login.pl') || body.contains('id="loginform"')) return null;
+      if (uri.path.startsWith('/system/login.pl') || body.contains('id="loginform"')) {
+        _fail = 'neprihlásené';
+        return null;
+      }
       return body;
     }
-  } catch (_) {
+    _fail = 'priveľa presmerovaní';
+  } on SocketException {
+    _fail = 'offline';
+    return null;
+  } on TimeoutException {
+    _fail = 'UIS neodpovedá';
+    return null;
+  } on HandshakeException {
+    _fail = 'offline';
+    return null;
+  } catch (e) {
+    _fail = 'chyba: ${e.runtimeType}';
     return null;
   } finally {
     client.close(force: true);
