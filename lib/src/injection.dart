@@ -26,6 +26,7 @@ const _mainJs = [
   'header.js',
   'phone.js',
   'motion.js',
+  'season.js',
   'sizes.js',
   'emails.js',
 ];
