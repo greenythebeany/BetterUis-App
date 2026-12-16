@@ -420,6 +420,7 @@ class _HomePageState extends State<HomePage> {
               onWebViewCreated: (c) {
                 _web = c;
                 c.addJavaScriptHandler(handlerName: kBarHandler, callback: _onPageColors);
+                c.addJavaScriptHandler(handlerName: 'betteruisAbout', callback: (_) => _menu('about'));
                 c.addJavaScriptHandler(
                   handlerName: kStoreHandler,
                   callback: (args) {

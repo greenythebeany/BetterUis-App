@@ -31,7 +31,9 @@
     '.ba-app-sheet iframe{display:block;flex:1;width:100%;min-height:0;border:0;background:transparent}' +
     '.ba-app-sheet-bar{flex:none;display:flex;justify-content:flex-end;padding:10px 12px 0}' +
     '.ba-app-sheet-close{width:34px;height:34px;border-radius:50%;border:0;background:rgba(127,127,127,.18);' +
-    'color:inherit;font:20px/1 sans-serif;cursor:pointer}';
+    'color:inherit;font:20px/1 sans-serif;cursor:pointer}' +
+    '.ba-app-sheet-about{margin-right:auto;height:34px;padding:0 14px;border-radius:17px;border:0;' +
+    'background:rgba(127,127,127,.18);color:inherit;font:600 14px/1 system-ui,sans-serif;cursor:pointer}';
 
   // the popup is laid out for a 300px toolbar bubble: let it fill the sheet
   var FRAME_CSS = 'body{width:auto!important;padding-bottom:32px!important}';
@@ -88,6 +90,18 @@
     frame.title = 'BetterUis';
     var bar = document.createElement('div');
     bar.className = 'ba-app-sheet-bar';
+    // the app's own screen: notifications, check log, sign-out (about_page.dart)
+    if (window.flutter_inappwebview) {
+      var about = document.createElement('button');
+      about.type = 'button';
+      about.className = 'ba-app-sheet-about';
+      about.textContent = 'O aplikácii a upozornenia';
+      about.addEventListener('click', function () {
+        close();
+        window.flutter_inappwebview.callHandler('betteruisAbout');
+      });
+      bar.append(about);
+    }
     bar.append(x);
     panel.append(bar, frame);
     sheet.append(panel);
