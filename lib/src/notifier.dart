@@ -39,6 +39,34 @@ const _sheetsAt = 'notify.sheetsAt';
 const _logKey = 'notify.log';
 const _lockKey = 'notify.lock';
 const _nativeKey = 'notify.native';
+const _sheets2 = 'notify.sheets2';
+const _eindexKey = 'notify.eindex';
+const _termsKey = 'notify.terms';
+const _remindedKey = 'notify.reminded';
+const _nightKey = 'notify.night';
+
+/// Night: 22:00–7:00 notifications come silently, and the first check after
+/// 7:00 sums them up in one.
+const kQuietPref = 'notify.quiet';
+
+/// What can be turned off on its own; turned off, it isn't even loaded.
+const kCategories = {
+  'mail': 'Pošta',
+  'docs': 'Nové dokumenty',
+  'terms': 'Termíny skúšok',
+  'grades': 'Zápisník',
+  'eindex': 'E-index',
+};
+
+/// Each category's remembered state, forgotten when it is turned off so that
+/// turning it back on starts quietly instead of reporting everything since.
+const _categoryState = {
+  'mail': [_seenMail],
+  'docs': [_seenDocs],
+  'terms': [_termsKey, _remindedKey],
+  'grades': [_sheets, _sheets2],
+  'eindex': [_eindexKey],
+};
 
 /// The Zápisník costs one request per subject: every 15 minutes, the rest
 /// on every 5-minute run.
@@ -53,8 +81,14 @@ const _channels = {
   'mail': 'Pošta',
   'docs': 'Nové dokumenty',
   'grades': 'Zápisník',
+  'eindex': 'E-index',
+  'terms': 'Termíny skúšok',
+  'night': 'Súhrn noci',
   'update': 'Aktualizácie aplikácie',
 };
+
+/// Notification id ranges, one per channel.
+const _kinds = {'mail': 1, 'docs': 2, 'grades': 3, 'update': 4, 'eindex': 5, 'terms': 6, 'night': 7};
 
 @pragma('vm:entry-point')
 void notifierDispatcher() {
@@ -231,64 +265,158 @@ Future<void> setNotifications(bool on) async {
 }
 
 Future<void> showUpdate(String version, String url) =>
-    _show('update', 4, 0, 'BetterUis $version', 'Nová verzia aplikácie je pripravená na stiahnutie.', url);
+    _show('update', 0, 'BetterUis $version', 'Nová verzia aplikácie je pripravená na stiahnutie.', url);
 
-Future<void> _show(String channel, int kind, int id, String title, String body, String payload) =>
-    _plugin.show(
-      id: kind * 100000000 + id % 100000000,
-      title: title,
-      body: body,
+Future<Map<String, bool>> notifyCategories() async {
+  final prefs = await SharedPreferences.getInstance();
+  return {for (final c in kCategories.keys) c: prefs.getBool('notify.cat.$c') ?? true};
+}
+
+Future<void> setNotifyCategory(String category, bool on) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setBool('notify.cat.$category', on);
+  if (!on) {
+    for (final key in _categoryState[category] ?? const <String>[]) {
+      await prefs.remove(key);
+    }
+  }
+}
+
+Future<bool> quietNights() async => (await SharedPreferences.getInstance()).getBool(kQuietPref) ?? true;
+
+Future<void> setQuietNights(bool on) async => (await SharedPreferences.getInstance()).setBool(kQuietPref, on);
+
+/// Set at the start of each check: night (silent notifications) and what
+/// came silently, for the morning summary.
+bool _quiet = false;
+final _nightLines = <String>[];
+
+/// One notification. Same-channel notifications stack in one group (Android
+/// shows a group header once there are two); at night they come silently
+/// unless [loud] (exam reminders).
+Future<void> _show(String channel, int id, String title, String body, String payload,
+    {bool loud = false}) async {
+  final kind = _kinds[channel]!;
+  final silent = _quiet && !loud && channel != 'night';
+  final group = 'betteruis.$channel';
+  await _plugin.show(
+    id: kind * 100000000 + id.abs() % 99999999,
+    title: title,
+    body: body,
+    payload: payload,
+    notificationDetails: NotificationDetails(
+      android: AndroidNotificationDetails(
+        channel,
+        _channels[channel]!,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+        color: const Color(0xFF7A1030),
+        styleInformation: BigTextStyleInformation(body),
+        groupKey: group,
+        silent: silent,
+      ),
+    ),
+  );
+  if (silent) _nightLines.add('$title: ${body.split('\n').first}');
+  if (channel == 'update' || channel == 'night') return;
+  try {
+    final active = await _plugin
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.getActiveNotifications() ??
+        const <ActiveNotification>[];
+    final inGroup = active.where((n) => n.channelId == channel && n.id != kind * 100000000 + 99999999).length;
+    if (inGroup < 2) return;
+    await _plugin.show(
+      id: kind * 100000000 + 99999999,
+      title: _channels[channel]!,
+      body: '$inGroup upozornení',
       payload: payload,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           channel,
           _channels[channel]!,
-          importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
           color: const Color(0xFF7A1030),
-          styleInformation: BigTextStyleInformation(body),
+          groupKey: group,
+          setAsGroupSummary: true,
+          onlyAlertOnce: true,
+          silent: true,
         ),
       ),
     );
+  } catch (_) {}
+}
 
 // ---- the check ---------------------------------------------------------------
 
 /// One line for the log: what each part found, or why it couldn't look.
+/// Every run: Pošta, Dokumenty, Termíny; every [kSheetsEvery]: Zápisník and
+/// E-index.
 Future<String> _checkUis(SharedPreferences prefs) async {
   final lang = prefs.getString('lang') ?? 'sk';
+  final now = DateTime.now();
+  _quiet = (prefs.getBool(kQuietPref) ?? true) && (now.hour >= 22 || now.hour < 7);
+  _nightLines
+    ..clear()
+    ..addAll(prefs.getStringList(_nightKey) ?? const []);
+  bool on(String c) => prefs.getBool('notify.cat.$c') ?? true;
+
   final parts = <String>[];
-  final mail = await _get('/auth/posta/slozka.pl?lang=$lang');
-  if (mail == null) return _fail ?? 'chyba'; // offline or signed out
-  final newMail = await _diffRows(prefs, _seenMail, _mailRows(mail), (row) {
-    final who = row.cells.length > 3 ? row.cells[3] : '';
-    return _show('mail', 1, row.id, who.isEmpty ? 'Nová správa' : who,
-        row.title, '/auth/posta/email.pl?eid=${row.id};lang=$lang');
-  }, (n) => _show('mail', 1, 0, 'Pošta', '$n nových správ', '/auth/posta/slozka.pl?lang=$lang'));
-  parts.add('Pošta $newMail');
-
-  final docs = await _get('/auth/dok_server/nove_dok.pl?lang=$lang');
-  if (docs == null) {
-    parts.add('Dokumenty: ${_fail ?? 'chyba'}');
-  } else {
-    final newDocs = await _diffRows(prefs, _seenDocs, _docRows(docs), (row) {
-      final folder = row.cells.length > 1 ? row.cells[1] : '';
-      final who = row.cells.length > 4 ? row.cells[4] : '';
-      return _show('docs', 2, row.id, row.title,
-          [folder, who].where((s) => s.isNotEmpty).join(' · '),
-          '/auth/dok_server/nove_dok.pl?lang=$lang');
-    }, (n) => _show('docs', 2, 0, 'Dokumenty', '$n nových dokumentov',
-        '/auth/dok_server/nove_dok.pl?lang=$lang'));
-    parts.add('Dokumenty $newDocs');
+  String? stop; // signed out or offline: no point asking UIS again
+  Future<void> part(String category, Future<int?> Function() check) async {
+    if (stop != null || !on(category)) return;
+    final n = await check();
+    final label = kCategories[category]!;
+    if (n != null) {
+      parts.add('$label $n');
+    } else {
+      if (_fail == 'neprihlásené' || _fail == 'offline') stop = _fail;
+      parts.add('$label: ${_fail ?? 'chyba'}');
+    }
   }
 
-  final now = DateTime.now().millisecondsSinceEpoch;
+  await part('mail', () => _checkMail(prefs, lang));
+  await part('docs', () => _checkDocs(prefs, lang));
+  await part('terms', () => _checkTerms(prefs, lang, now));
   final due = (prefs.getInt(_sheetsAt) ?? 0) + kSheetsEvery.inMilliseconds - const Duration(minutes: 1).inMilliseconds;
-  if (now >= due) {
-    await prefs.setInt(_sheetsAt, now);
-    final changed = await _checkSheets(prefs, lang);
-    parts.add(changed == null ? 'Zápisník: ${_fail ?? 'chyba'}' : 'Zápisník $changed');
+  if (stop == null && now.millisecondsSinceEpoch >= due) {
+    await prefs.setInt(_sheetsAt, now.millisecondsSinceEpoch);
+    await part('grades', () => _checkSheets(prefs, lang));
+    await part('eindex', () => _checkEindex(prefs, lang));
   }
+
+  // morning: what came silently during the night, in one
+  if (!_quiet && _nightLines.isNotEmpty) {
+    final lines = List.of(_nightLines);
+    _nightLines.clear();
+    await _show('night', 0, 'Cez noc: ${lines.length} upozornení',
+        lines.take(10).join('\n') + (lines.length > 10 ? '\n…' : ''), '/auth/?lang=$lang');
+  }
+  await prefs.setStringList(_nightKey, _nightLines.take(50).toList());
+
+  if (parts.isEmpty) return stop ?? 'všetky kategórie vypnuté';
   return parts.join(' · ');
+}
+
+Future<int?> _checkMail(SharedPreferences prefs, String lang) async {
+  final mail = await _get('/auth/posta/slozka.pl?lang=$lang');
+  if (mail == null) return null;
+  return _diffRows(prefs, _seenMail, _mailRows(mail), (row) {
+    final who = row.cells.length > 3 ? row.cells[3] : '';
+    // tapping opens (and so marks read) the message; the check itself never does
+    return _show('mail', row.id, who.isEmpty ? 'Nová správa' : who, row.title,
+        '/auth/posta/email.pl?eid=${row.id};lang=$lang');
+  }, (n) => _show('mail', 0, 'Pošta', '$n nových správ', '/auth/posta/slozka.pl?lang=$lang'));
+}
+
+Future<int?> _checkDocs(SharedPreferences prefs, String lang) async {
+  final docs = await _get('/auth/dok_server/nove_dok.pl?lang=$lang');
+  if (docs == null) return null;
+  return _diffRows(prefs, _seenDocs, _docRows(docs), (row) {
+    final folder = row.cells.length > 1 ? row.cells[1] : '';
+    final who = row.cells.length > 4 ? row.cells[4] : '';
+    return _show('docs', row.id, row.title, [folder, who].where((s) => s.isNotEmpty).join(' · '),
+        '/auth/dok_server/nove_dok.pl?lang=$lang');
+  }, (n) => _show('docs', 0, 'Dokumenty', '$n nových dokumentov', '/auth/dok_server/nove_dok.pl?lang=$lang'));
 }
 
 class _Row {
@@ -351,14 +479,16 @@ List<_Row> _docRows(String html) {
   return out;
 }
 
-/// Zápisník: each subject's evaluation sheets (list.pl … prubezne=1). A
-/// changed sheet - new points, a new column, a published grade - gives one
-/// notification per subject.
+// ---- Zápisník ------------------------------------------------------------------
+
+/// Zápisník: each subject's evaluation sheets (list.pl … prubezne=1). The
+/// values are compared cell by cell, so the notification says what changed
+/// ("Priebežné hodnotenie › Písomka: 2.5") and a change elsewhere on the
+/// page (texts, layout) says nothing. Above three subjects: one summary.
 /// Changed subjects, or null when the list couldn't be loaded.
 Future<int?> _checkSheets(SharedPreferences prefs, String lang) async {
   final list = await _get('/auth/student/list.pl?lang=$lang');
   if (list == null) return null;
-  var count = 0;
   final names = <String, String>{
     for (final m in RegExp(r'syllabus\.pl\?predmet=(\d+)[^"]*"[^>]*>(.*?)</a>', dotAll: true).allMatches(list))
       m.group(1)!: _text(m.group(2)!),
@@ -368,31 +498,243 @@ Future<int?> _checkSheets(SharedPreferences prefs, String lang) async {
       m.group(2)!: _decode(m.group(1)!),
   };
   if (sheets.isEmpty) return 0;
-  final before = _readMap(prefs.getString(_sheets));
-  final after = <String, String>{};
+  final before = _readJson(prefs.getString(_sheets2));
+  final after = <String, Object>{};
+  final changes = <(String, String, String)>[]; // subject id, name, lines
   for (final entry in sheets.entries) {
-    final page = await _get(entry.value.startsWith('/') ? entry.value : '/auth/student/${entry.value}');
+    final path = entry.value.startsWith('/') ? entry.value : '/auth/student/${entry.value}';
+    final page = await _get(path);
     if (page == null) {
       if (before[entry.key] != null) after[entry.key] = before[entry.key]!;
       continue;
     }
-    final hash = _fnv(_text(_main(page)));
-    after[entry.key] = hash;
+    final values = _sheetValues(page);
+    after[entry.key] = values;
     final old = before[entry.key];
-    if (old != null && old != hash) {
-      count++;
-      final name = names[entry.key] ?? 'Predmet';
-      await _show('grades', 3, int.parse(entry.key), 'Zápisník: $name',
-          'Zmena v hodnotení predmetu', entry.value.startsWith('/') ? entry.value : '/auth/student/${entry.value}');
+    if (old is! Map) continue; // first look at this subject
+    final lines = <String>[
+      for (final v in values.entries)
+        if (old[v.key] != v.value)
+          '${v.key}: ${_short(v.value)}${old[v.key] == null ? '' : ' (predtým ${_short('${old[v.key]}')})'}',
+    ];
+    if (lines.isNotEmpty) changes.add((entry.key, names[entry.key] ?? 'Predmet', lines.join('\n')));
+  }
+  await prefs.setString(_sheets2, jsonEncode(after));
+  await prefs.remove(_sheets); // the old page hashes (0.4.x)
+  final link = '/auth/student/list.pl?lang=$lang';
+  if (changes.length > 3) {
+    await _show('grades', 0, 'Zápisník: zmeny v ${changes.length} predmetoch',
+        changes.map((c) => c.$2).join('\n'), link);
+  } else {
+    for (final c in changes) {
+      await _show('grades', int.parse(c.$1), 'Zápisník: ${c.$2}', c.$3,
+          sheets[c.$1]!.startsWith('/') ? sheets[c.$1]! : '/auth/student/${sheets[c.$1]!}');
     }
   }
-  await prefs.setString(_sheets, jsonEncode(after));
+  return changes.length;
+}
+
+/// One sheet page: "Hárok › Stĺpec" → value, for every sheet that has a
+/// table (a sheet with no values yet is a line of text instead).
+Map<String, String> _sheetValues(String html) {
+  final out = <String, String>{};
+  final sheet = RegExp(r'<b>([^<]{1,160})</b>\s*(?:<br\s*/?>\s*)?<table\b[^>]*>(.*?)</table>', dotAll: true);
+  for (final m in sheet.allMatches(_main(html))) {
+    final name = _text(m.group(1)!);
+    final table = m.group(2)!;
+    final heads = RegExp(r'<th\b[^>]*>(.*?)</th>', dotAll: true).allMatches(table).map((h) => _text(h.group(1)!)).toList();
+    final rows = _trs(table).where((tr) => tr.contains('<td')).toList();
+    for (var r = 0; r < rows.length; r++) {
+      final cells = _tds(rows[r]);
+      for (var c = 0; c < cells.length; c++) {
+        if (cells[c].isEmpty) continue;
+        final col = c < heads.length && heads[c].isNotEmpty ? heads[c] : '${c + 1}';
+        out['$name › $col${rows.length > 1 ? ' (${r + 1})' : ''}'] = cells[c];
+      }
+    }
+  }
+  return out;
+}
+
+String _short(String s) => s.length > 60 ? '${s.substring(0, 57)}…' : s;
+
+// ---- E-index -------------------------------------------------------------------
+
+/// E-index: a grade written for a subject this term ("Výsledok" column).
+Future<int?> _checkEindex(SharedPreferences prefs, String lang) async {
+  // parsed by the Slovak column names, so always asked in Slovak
+  final page = await _get('/auth/student/pruchod_studiem.pl?lang=sk');
+  if (page == null) return null;
+  final rows = _tableByHeader(_main(page), ['Kód', 'Výsledok']);
+  if (rows.isEmpty) return 0; // nothing recognisable: keep what we know
+  final now = <String, String>{};
+  final names = <String, String>{};
+  final dates = <String, String>{};
+  for (final r in rows) {
+    final code = r['Kód'] ?? '';
+    if (code.isEmpty) continue;
+    now[code] = r['Výsledok'] ?? '';
+    names[code] = r['Predmet'] ?? '';
+    dates[code] = r['Zadané'] ?? '';
+  }
+  final before = _readJson(prefs.getString(_eindexKey));
+  var count = 0;
+  if (before.isNotEmpty) {
+    for (final e in now.entries) {
+      final old = before[e.key];
+      if (e.value.isEmpty || old == null || old == e.value) continue;
+      count++;
+      await _show('eindex', _fnvInt(e.key), 'E-index: ${e.key} ${names[e.key]}',
+          'Výsledok: ${e.value}${dates[e.key]!.isEmpty ? '' : ' · ${dates[e.key]}'}',
+          '/auth/student/pruchod_studiem.pl?lang=$lang');
+    }
+  }
+  await prefs.setString(_eindexKey, jsonEncode(now));
   return count;
 }
 
-Map<String, String> _readMap(String? json) {
+// ---- Termíny -------------------------------------------------------------------
+
+class _Term {
+  _Term(this.id, this.section, this.cells, this.places, this.capacity);
+  final String id;
+
+  /// 'reg' (Kde som prihlásený), 'can' (Kde sa môžem prihlásiť),
+  /// 'cannot' (Kde sa nemôžem prihlásiť).
+  final String section;
+  final Map<String, String> cells;
+  final int? places;
+  final int? capacity;
+
+  String get code => cells['Kód'] ?? '';
+  String get subject => cells['Predmet'] ?? '';
+  String get date => cells['Dátum termínu'] ?? '';
+  String get room => cells['Kde'] ?? '';
+  bool get full => places != null && capacity != null && places! >= capacity!;
+
+  Map<String, Object?> toJson() => {
+        's': section, 'k': code, 'p': subject, 'd': date, 'r': room, 'n': places, 'c': capacity,
+      };
+}
+
+/// Prihlasovanie na skúšky: a new term, a place freed on a full one, a
+/// change or cancellation of a term I'm signed up for, and reminders the
+/// day before (18:00) and an hour before.
+Future<int?> _checkTerms(SharedPreferences prefs, String lang, DateTime now) async {
+  // parsed by the Slovak headings and column names, so always asked in Slovak
+  final page = await _get('/auth/student/terminy_seznam.pl?lang=sk');
+  if (page == null) return null;
+  final html = _main(page).replaceAll('&nbsp;', ' ');
+  final reg = html.indexOf('Kde som prihlásen');
+  final can = html.indexOf('Kde sa môžem prihlásiť');
+  final cannot = html.indexOf('Kde sa nemôžem prihlásiť');
+  if (reg < 0 || can < 0 || cannot < 0) return 0; // not the page we know
+  final terms = <String, _Term>{};
+  for (final (section, from, to) in [('reg', reg, can), ('can', can, cannot), ('cannot', cannot, html.length)]) {
+    for (final r in _tableByHeader(html.substring(from, to), ['Kód', 'Dátum termínu'], withRaw: true)) {
+      final raw = r['_raw'] ?? '';
+      final id = RegExp(r'termin=(\d+)').firstMatch(raw)?.group(1) ?? _fnv('${r['Kód']}|${r['Dátum termínu']}');
+      final m = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(r['Prihlásených'] ?? '');
+      terms[id] = _Term(id, section, r, m == null ? null : int.parse(m.group(1)!), m == null ? null : int.parse(m.group(2)!));
+    }
+  }
+  final link = '/auth/student/terminy_seznam.pl?lang=$lang';
+  final before = _readJson(prefs.getString(_termsKey));
+  final firstLook = prefs.getString(_termsKey) == null;
+  final signedUpFor = {for (final t in terms.values) if (t.section == 'reg') t.code};
+  var count = 0;
+  Future<void> say(String id, String title, String body, {bool loud = false}) async {
+    count++;
+    await _show('terms', _fnvInt(id + title), title, body, link, loud: loud);
+  }
+
+  if (!firstLook) {
+    for (final t in terms.values) {
+      final old = before[t.id];
+      final where = [t.date, t.room].where((s) => s.isNotEmpty).join(' · ');
+      if (old is! Map) {
+        // a new term I can't sign up for (passed already, wrong type) is noise
+        if (t.section != 'cannot') await say(t.id, 'Nový termín: ${t.code} ${t.subject}', [where, t.cells['Typ termínu'] ?? ''].where((s) => s.isNotEmpty).join(' · '));
+        continue;
+      }
+      final wasFull = old['n'] is int && old['c'] is int && (old['n'] as int) >= (old['c'] as int);
+      if (t.section != 'reg' && !signedUpFor.contains(t.code) && wasFull && !t.full && t.places != null) {
+        await say(t.id, 'Uvoľnené miesto: ${t.code} ${t.subject}', '$where · ${t.places}/${t.capacity}');
+      }
+      if (t.section == 'reg' && old['s'] == 'reg' && (old['d'] != t.date || old['r'] != t.room)) {
+        await say(t.id, 'Zmena termínu: ${t.code} ${t.subject}', '$where (predtým ${old['d']} · ${old['r']})', loud: true);
+      }
+    }
+    for (final e in before.entries) {
+      final old = e.value;
+      if (terms.containsKey(e.key) || old is! Map || old['s'] != 'reg') continue;
+      final start = _parseDate('${old['d']}');
+      if (start != null && start.isAfter(now)) {
+        await say(e.key, 'Termín zrušený: ${old['k']} ${old['p']}', '${old['d']} · ${old['r']}', loud: true);
+      }
+    }
+  }
+
+  // reminders for the terms I'm signed up for
+  final reminded = (prefs.getStringList(_remindedKey) ?? const <String>[]).toSet();
+  final keep = <String>{};
+  for (final t in terms.values.where((t) => t.section == 'reg')) {
+    final start = _parseDate(t.date);
+    if (start == null || !start.isAfter(now)) continue;
+    final dayBefore = DateTime(start.year, start.month, start.day - 1, 18);
+    final hourBefore = start.subtract(const Duration(hours: 1));
+    final time = '${start.hour}:${start.minute.toString().padLeft(2, '0')}';
+    final kd = '${t.id}@${t.date}:d', kh = '${t.id}@${t.date}:h';
+    keep.addAll([kd, kh]);
+    if (now.isAfter(hourBefore)) {
+      if (!reminded.contains(kh)) {
+        reminded.addAll([kh, kd]);
+        await say(kh, 'O hodinu: ${t.code} ${t.subject}', '$time · ${t.room}', loud: true);
+      }
+    } else if (now.isAfter(dayBefore) && !reminded.contains(kd)) {
+      reminded.add(kd);
+      await say(kd, 'Zajtra: ${t.code} ${t.subject}', '$time · ${t.room}', loud: true);
+    }
+  }
+  await prefs.setStringList(_remindedKey, reminded.where(keep.contains).toList());
+  await prefs.setString(_termsKey, jsonEncode({for (final t in terms.values) t.id: t.toJson()}));
+  return count;
+}
+
+/// "20. 01. 2027 08:00", "20.01.2027 8:00", "20.1.2027".
+DateTime? _parseDate(String s) {
+  final m = RegExp(r'(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})(?:\D+(\d{1,2}):(\d{2}))?').firstMatch(s);
+  if (m == null) return null;
+  return DateTime(int.parse(m.group(3)!), int.parse(m.group(2)!), int.parse(m.group(1)!),
+      int.parse(m.group(4) ?? '0'), int.parse(m.group(5) ?? '0'));
+}
+
+// ---- tables --------------------------------------------------------------------
+
+/// The data rows under a header row that has all of [needed] (th or td),
+/// as column name → text; rows with another cell count (notes, "no data")
+/// are skipped. [withRaw] adds the row's HTML under '_raw'.
+List<Map<String, String>> _tableByHeader(String html, List<String> needed, {bool withRaw = false}) {
+  final out = <Map<String, String>>[];
+  List<String>? head;
+  for (final tr in _trs(html)) {
+    final cells = RegExp(r'<t[dh]\b[^>]*>(.*?)</t[dh]>', dotAll: true).allMatches(tr).map((m) => _text(m.group(1)!)).toList();
+    if (needed.every(cells.contains)) {
+      head = cells;
+      continue;
+    }
+    if (head == null || cells.length != head.length || !tr.contains('<td')) continue;
+    out.add({
+      for (var i = 0; i < head.length; i++) head[i]: cells[i],
+      if (withRaw) '_raw': tr,
+    });
+  }
+  return out;
+}
+
+Map<String, Object?> _readJson(String? json) {
   try {
-    return (jsonDecode(json ?? '{}') as Map).map((k, v) => MapEntry('$k', '$v'));
+    return (jsonDecode(json ?? '{}') as Map).map((k, v) => MapEntry('$k', v));
   } catch (_) {
     return {};
   }
@@ -536,6 +878,8 @@ String _decode(String s) => s
 
 /// FNV-1a, 64 bit: the same on every run and app version (String.hashCode
 /// isn't promised to be).
+int _fnvInt(String s) => int.parse(_fnv(s).substring(0, 7), radix: 16);
+
 String _fnv(String s) {
   var h = 0xcbf29ce484222325;
   for (final b in utf8.encode(s)) {

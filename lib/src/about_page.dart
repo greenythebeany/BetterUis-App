@@ -101,6 +101,8 @@ class _Toggles extends StatefulWidget {
 class _TogglesState extends State<_Toggles> {
   bool _notify = true;
   bool _updates = true;
+  bool _quiet = true;
+  Map<String, bool> _categories = {for (final c in kCategories.keys) c: true};
 
   @override
   void initState() {
@@ -110,7 +112,11 @@ class _TogglesState extends State<_Toggles> {
       setState(() {
         _notify = prefs.getBool(kNotifyPref) ?? true;
         _updates = prefs.getBool(kUpdateCheckPref) ?? true;
+        _quiet = prefs.getBool(kQuietPref) ?? true;
       });
+    });
+    notifyCategories().then((c) {
+      if (mounted) setState(() => _categories = c);
     });
   }
 
@@ -124,7 +130,7 @@ class _TogglesState extends State<_Toggles> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Upozornenia'),
           subtitle: const Text(
-              'Nová pošta a nové dokumenty každých 5 minút, zmeny v Zápisníku každých '
+              'Pošta, nové dokumenty a termíny každých 5 minút, Zápisník a E-index každých '
               '15 minút, kým si prihlásený.'),
           value: _notify,
           onChanged: (v) {
@@ -132,7 +138,31 @@ class _TogglesState extends State<_Toggles> {
             setNotifications(v);
           },
         ),
-        if (_notify) const _Reliability(),
+        if (_notify) ...[
+          for (final c in kCategories.entries)
+            CheckboxListTile(
+              contentPadding: const EdgeInsets.only(left: 16),
+              dense: true,
+              title: Text(c.value),
+              value: _categories[c.key] ?? true,
+              onChanged: (v) {
+                setState(() => _categories = {..._categories, c.key: v ?? true});
+                setNotifyCategory(c.key, v ?? true);
+              },
+            ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.only(left: 16),
+            dense: true,
+            title: const Text('Tichá noc'),
+            subtitle: const Text('22:00–7:00 bez zvuku, ráno jeden súhrn. Pripomienky skúšok zaznejú vždy.'),
+            value: _quiet,
+            onChanged: (v) {
+              setState(() => _quiet = v);
+              setQuietNights(v);
+            },
+          ),
+          const _Reliability(),
+        ],
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.history),
